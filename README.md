@@ -17,6 +17,7 @@
 | **Автотесты** | [`app/tests/`](app/tests) — 211 тестов, покрытие 97% |
 | **CI/CD** | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (GitHub Actions), [`.gitlab-ci.yml`](.gitlab-ci.yml) (GitLab CI) |
 | Онбординг команды (погружение за 2 часа) | [`docs/онбординг_за_2_часа.md`](docs/онбординг_за_2_часа.md) |
+| Архитектура: C4, развёртывание, ER, состояния, CI/CD, GitHub | [`docs/architecture/README.md`](docs/architecture/README.md) |
 | Документация приложения | [`docs/документация_приложения.md`](docs/документация_приложения.md) |
 | Руководство пользователя | [`docs/руководство_пользователя.md`](docs/руководство_пользователя.md) |
 | Реестр дефектов (Test Incident Report) | [`docs/баг_репорты.md`](docs/баг_репорты.md) |
