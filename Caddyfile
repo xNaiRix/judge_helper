@@ -1,0 +1,27 @@
+# HTTPS-шлюз для приложения «Помощник судьи».
+# Сертификат самоподписанный: он выпускается заранее командой openssl
+# (см. инструкцию ниже) и хранится в volume judge-helper-demo_certs вместе с ключом.
+# В сертификат включены имена: localhost, 127.0.0.1, judge-helper.local,
+# имя компьютера laptop-hqcn8irf и laptop-hqcn8irf.local (доступ по домену через mDNS),
+# а также адрес компьютера в локальной сети (IP:192.168.3.49).
+#
+# Доменное имя сайта:  https://laptop-hqcn8irf.local:<APP_HTTPS_PORT>/
+# Внешний IP-вариант:  https://192.168.3.49:<APP_HTTPS_PORT>/
+#
+# Если IP-адрес компьютера или его имя изменятся, сертификат нужно перегенерировать:
+#   docker volume rm judge-helper-demo_certs
+#   docker volume create judge-helper-demo_certs
+#   docker run --rm -v judge-helper-demo_certs:/certs alpine/openssl req -x509 ^
+#     -newkey rsa:2048 -sha256 -days 825 -nodes ^
+#     -keyout /certs/key.pem -out /certs/cert.pem -subj "/CN=judge-helper" ^
+#     -addext "subjectAltName=DNS:localhost,DNS:<имя-компа>.local,IP:127.0.0.1,IP:<новый-IP>"
+#   docker compose -f docker-compose.deploy.yml up -d --force-recreate gateway
+#   docker run --rm -v judge-helper-demo_certs:/src -v <путь-к-проекту>:/out alpine ^
+#     cp /src/cert.pem /out/deploy-certs/judge-helper.crt
+#
+:8443 {
+	tls /certs/cert.pem /certs/key.pem
+
+	# Проксируем весь трафик в контейнер приложения (порт внутри сети стека — 8000).
+	reverse_proxy app:8000
+}

@@ -5,3 +5,4 @@ docs/распределение_задач.xlsx
 .tmp/
 .env
 .vscode/
+deploy-certs/

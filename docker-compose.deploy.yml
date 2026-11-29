@@ -3,11 +3,25 @@
 # Однократная настройка: создайте файл .env рядом с этим файлом, со строкой:
 #   JUDGE_IMAGE=ghcr.io/<владелец>/<репозиторий>/judge-helper:latest
 #   (точное имя образа — в шаге «Публикация образа в GHCR» завершённого пайплайна Actions)
+#   APP_PORT=<порт HTTP>            (например 8000)
+#   APP_HTTPS_PORT=<порт HTTPS>     (например 8001)
 #
 # Запуск ОДНОЙ командой (подтянет свежий образ из GHCR, применит миграции при старте):
+#   deploy.cmd                      (рекомендуется: сама подхватит текущий IPv4 из Wi-Fi и
+#                                    обновит самоподписанный сертификат, если адрес сменился)
+# либо напрямую:
 #   docker compose -f docker-compose.deploy.yml up -d
 # Остановка: docker compose -f docker-compose.deploy.yml down
-# Приложение: http://127.0.0.1:8000/   (API-документация: http://127.0.0.1:8000/docs)
+#
+# Приложение (порты берутся из .env):
+#   HTTP   http://127.0.0.1:<APP_PORT>/          (API-документация: /docs)
+#   HTTPS  https://127.0.0.1:<APP_HTTPS_PORT>/   (самоподписанный сертификат; шлюз Caddy,
+#          конфиг — Caddyfile рядом с этим файлом)
+#   Из локальной сети:  https://laptop-hqcn8irf.local:<APP_HTTPS_PORT>/  (имя через mDNS)
+#                       https://192.168.3.49:<APP_HTTPS_PORT>/           (прямой IP)
+#   Сертификат: deploy-certs/judge-helper.crt — установить как доверенный на устройстве,
+#   чтобы убрать предупреждение браузера. При смене IP/имени компьютера перегенерация
+#   сертификата описана в шапке Caddyfile.
 #
 # Миграции выполняются автоматически при запуске контейнера: приложение применяет
 # актуальную схему (create_all) и миграции баз ранних версий (ALTER TABLE / пересборка
@@ -38,5 +52,21 @@ services:
       retries: 3
       start_period: 10s
 
+  gateway:
+    # HTTPS-шлюз (reverse proxy) перед приложением: принимает HTTPS на 8443,
+    # расшифровывает и передаёт трафик в контейнер app по HTTP внутри сети стека.
+    # Сертификат самоподписанный — лежит в volume certs (генерация openssl,
+    # команда описана в шапке Caddyfile).
+    image: caddy:2-alpine
+    ports:
+      - "${APP_HTTPS_PORT:-8443}:8443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certs:/certs
+    depends_on:
+      - app
+    restart: unless-stopped
+
 volumes:
   judge_data:
+  certs:
