@@ -86,6 +86,10 @@ docker run --rm -p 8000:8000 -e APP_SECRET_KEY=secret -v judge_data:/data judge-
 * Веб-интерфейс: http://127.0.0.1:8000/
 * Swagger UI: http://127.0.0.1:8000/docs
 
+### Доступ по локальной сети и HTTPS
+
+Запуск этого compose-файла даёт только HTTP на одном компьютере. Чтобы приложение открывалось с других устройств в сети Wi-Fi и работало по HTTPS с самоподписанным сертификатом, используется стенд из корня репозитория: файл [`../docker-compose.deploy.yml`](../docker-compose.deploy.yml) с HTTPS-шлюзом Caddy ([`../Caddyfile`](../Caddyfile)) и командой запуска [`../deploy.cmd`](../deploy.cmd). Полное руководство: [`../docs/development/instructions/доступ_по_локальной_сети_и_https.md`](../docs/development/instructions/доступ_по_локальной_сети_и_https.md).
+
 ### Переменные окружения
 
 | Переменная | По умолчанию | Описание |

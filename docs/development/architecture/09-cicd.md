@@ -114,12 +114,19 @@ stateDiagram-v2
 ```bat
 :: один раз: файл .env рядом с docker-compose.deploy.yml
 :: JUDGE_IMAGE=ghcr.io/xnairix/judge_helper/judge-helper:latest
-:: APP_PORT=8300
-docker compose -f docker-compose.deploy.yml up -d
+:: APP_PORT=8000
+:: APP_HTTPS_PORT=8001
+deploy.cmd
 ```
 
-Compose скачивает свежий `latest`, поднимает контейнер, приложение при старте создаёт схему
-и применяет миграции ранних версий. Проверка: `GET /health` → `{"status":"ok"}`.
+Скрипт `deploy.cmd` определяет текущий IPv4-адрес ноутбука в сети Wi-Fi, при необходимости
+перевыпускает самоподписанный сертификат и запускает
+`docker compose -f docker-compose.deploy.yml up -d`. Compose скачивает свежий `latest`,
+поднимает два контейнера (`app` и HTTPS-шлюз `gateway`), приложение при старте создаёт схему
+и применяет миграции ранних версий. Проверка: `curl -k https://127.0.0.1:8001/health`
+→ `{"status":"ok"}`. Доступ с других устройств сети — по адресу
+`https://<имя-компьютера>.local:8001/` (см. [04-deployment.md](04-deployment.md),
+[руководство по сетевому доступу](../instructions/доступ_по_локальной_сети_и_https.md)).
 
 ## Учебная демонстрация красного прогона
 

@@ -43,7 +43,8 @@ Docker/CI, стек TestY и документацию. Все схемы вып�
 | **GitHub** | Репозиторий, GitHub Actions, Packages (GHCR), Security | `.github/workflows/ci.yml` |
 | **GHCR** | GitHub Container Registry; образ `ghcr.io/xnairix/judge_helper/judge-helper` | `ci.yml`, `docker-compose.deploy.yml` |
 | **YouGile** | Внешний таск-трекер задач команды | `docs/development/instructions/testy_руководство.md` |
-| **Локальный деплой** | Запуск готового образа одной командой | `docker-compose.deploy.yml` |
+| **Локальный деплой** | Запуск готового образа одной командой | `docker-compose.deploy.yml`, `deploy.cmd` |
+| **HTTPS-шлюз** | Приём защищённых подключений из локальной сети, расшифровка TLS, передача запросов приложению | `Caddyfile`, сервис `gateway` |
 
 ## Легенда обозначений
 
@@ -81,4 +82,5 @@ Docker/CI, стек TestY и документацию. Все схемы вып�
 | Округление half-to-even, `None` вместо нуля | `utils.py` (`round2`, `mean`) |
 | Завершение блокируется при неоценённых участниках | `routers/competitions.py` (`finish_competition`) |
 | Пайплайн: lint → tests (3.11/3.12) → smoke → образ → Trivy → GHCR | `.github/workflows/ci.yml` |
-| Порты 8300/8301, причины замены 8000/8001 | `docker-compose.deploy.yml`, `testy/docker-compose-dev.yml`, `docs/development/instructions/testy_руководство.md` |
+| Порты приложения задаются в `.env` (`APP_PORT`, `APP_HTTPS_PORT`); TestY закреплён на 8301 из-за зарезервированных диапазонов Windows | `docker-compose.deploy.yml`, `testy/docker-compose-dev.yml`, `docs/development/instructions/доступ_по_локальной_сети_и_https.md` |
+| Самоподписанный сертификат: имена, срок, порядок перевыпуска | `Caddyfile`, `deploy.ps1`, `docs/development/instructions/доступ_по_локальной_сети_и_https.md` |

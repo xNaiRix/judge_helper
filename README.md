@@ -13,6 +13,7 @@
 | Распределение задач тестирования | [`docs/development/testing/распределение_задач.xlsx`](docs/development/testing/распределение_задач.xlsx) |
 | TMS TestY (аналог testIT) + руководства | [`testy/`](testy), [`docs/development/instructions/testy_руководство.md`](docs/development/instructions/testy_руководство.md), [`docs/development/instructions/testy_руководство_тестировщика.md`](docs/development/instructions/testy_руководство_тестировщика.md) |
 | **Приложение (FastAPI + веб-интерфейс)** | [`app/`](app) — [README](app/README.md): полный функционал ТЗ |
+| **Сетевой доступ и HTTPS** | [`Caddyfile`](Caddyfile) — HTTPS-шлюз, [`deploy.cmd`](deploy.cmd) и [`deploy.ps1`](deploy.ps1) — запуск с автоподхватом IP; руководство — [`docs/development/instructions/доступ_по_локальной_сети_и_https.md`](docs/development/instructions/доступ_по_локальной_сети_и_https.md) |
 | **Автотесты** | [`app/tests/`](app/tests) — 211 тестов, покрытие 97% |
 | **CI/CD** | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (GitHub Actions) |
 | Онбординг команды (погружение за 2 часа) | [`docs/development/instructions/онбординг_за_2_часа.md`](docs/development/instructions/онбординг_за_2_часа.md) |
@@ -42,13 +43,18 @@ pip install -r requirements-dev.txt
 python -m uvicorn judge_helper.asgi:app --reload --app-dir src   # веб-интерфейс: http://127.0.0.1:8000/
 pytest --cov=judge_helper --cov-report=term-missing              # 179 тестов, Swagger: /docs
 
-# приложение в Docker (сборка локально)
+# приложение в Docker (сборка локально, только HTTP)
 cd app && docker compose up --build   # http://127.0.0.1:8000/
 
 # приложение из готового образа GHCR (после зелёного CI) — одна команда
 # один раз: создайте .env в корне со строками
 #   JUDGE_IMAGE=ghcr.io/xnairix/judge_helper/judge-helper:latest
-#   APP_PORT=8300   (8000/8080 на Windows могут быть в зарезервированном диапазоне портов)
+#   APP_PORT=8000          (порт HTTP; при ошибке «ports are not available» взять другой)
+#   APP_HTTPS_PORT=8001    (порт HTTPS; диапазоны портов Windows проверяются командой
+#                           netsh interface ipv4 show excludedportrange protocol=tcp)
+deploy.cmd                                          # подхватит текущий IP, обновит сертификат,
+                                                    # поднимет оба контейнера (HTTP + HTTPS-шлюз)
+# либо напрямую, без проверки IP:
 docker compose -f docker-compose.deploy.yml up -d   # миграции применяются автоматически
 
 # TestY (TMS)

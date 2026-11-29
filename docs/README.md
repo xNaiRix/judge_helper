@@ -20,6 +20,7 @@
 | Разобраться в устройстве приложения | [`development/architecture/README.md`](development/architecture/README.md) |
 | Научиться пользоваться продуктом | [`development/user-flow/руководство_пользователя.md`](development/user-flow/руководство_пользователя.md) |
 | Быстро войти в проект (онбординг) | [`development/instructions/онбординг_за_2_часа.md`](development/instructions/онбординг_за_2_часа.md) |
+| Открыть приложение с других устройств в сети Wi-Fi, включить HTTPS | [`development/instructions/доступ_по_локальной_сети_и_https.md`](development/instructions/доступ_по_локальной_сети_и_https.md) |
 | Поднять и настроить TestY | [`development/instructions/testy_руководство.md`](development/instructions/testy_руководство.md) |
 | Начать готовиться к защите | [`defense/roadmap.md`](defense/roadmap.md) |
 | Вспомнить порядок выступления | [`defense/сценарий_защиты.md`](defense/сценарий_защиты.md) |
@@ -32,7 +33,7 @@
 | [`testing/`](development/testing/README.md) | План тестирования, распределение задач, реестр дефектов, итоговый отчёт |
 | [`architecture/`](development/architecture/README.md) | Комплект диаграмм (C4, развёртывание, последовательности, потоки данных, модель данных, состояния, CI/CD, работа с GitHub) и техническое описание приложения |
 | [`user-flow/`](development/user-flow/README.md) | Руководство пользователя: сценарии работы с продуктом |
-| [`instructions/`](development/instructions/README.md) | Онбординг команды и руководства по системе управления тестированием TestY |
+| [`instructions/`](development/instructions/README.md) | Онбординг команды, руководство по сетевому доступу и HTTPS, руководства по системе управления тестированием TestY |
 | [`materials/`](development/materials/README.md) | Исходные материалы лекционного курса |
 
 ## Состав ветки `defense`

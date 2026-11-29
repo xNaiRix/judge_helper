@@ -264,11 +264,13 @@ sequenceDiagram
         CI->>CI: сборка образа + smoke в контейнере
         CI->>CI: скан Trivy (CRITICAL/HIGH)
         CI->>REG: docker push (теги: ветка, sha-*, latest)
-        D->>DC: docker compose -f docker-compose.deploy.yml up -d
+        D->>DC: deploy.cmd (проверка IPv4, сертификат, compose up -d)
         DC->>REG: docker pull (pull_policy: always)
-        DC->>APP: запуск контейнера
+        DC->>APP: запуск контейнера приложения
+        DC->>GW: запуск HTTPS-шлюза (Caddy, сертификат из volume certs)
         APP->>APP: create_all + run_simple_migrations
-        APP-->>D: /health = {"status":"ok"}
+        APP-->>GW: HTTP внутри сети Docker
+        GW-->>D: HTTPS /health = {"status":"ok"}
     end
 ```
 
