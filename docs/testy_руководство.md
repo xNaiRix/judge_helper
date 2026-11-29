@@ -40,7 +40,8 @@
 ## 3. Что уже сделано в этом рабочем пространстве
 
 1. TestY склонирован в каталог `testy/` (ветка `main`, версия 2.2.1) и развернут в режиме **Development deployment**.
-2. Система запущена: веб-интерфейс — **http://127.0.0.1**, backend API — **http://127.0.0.1:8001**, Swagger — **http://127.0.0.1:8001/api/v2/swagger/**, документация — **http://127.0.0.1/docs/**.
+2. Система запущена: веб-интерфейс — **http://127.0.0.1**, backend API — **http://127.0.0.1:8301**, Swagger — **http://127.0.0.1:8301/api/v2/swagger/** (или через nginx: http://127.0.0.1/api/v2/swagger/), документация — **http://127.0.0.1/docs/**.
+   Порт backend изменён с 8001 на 8301: порты 7922–8221 на Windows зарезервированы системой (проверка: `netsh interface ipv4 show excludedportrange protocol=tcp`), и контейнер на 8001 не стартует с ошибкой «ports are not available».
 3. Учётная запись администратора (из `testy/.env`): логин `admin`, пароль `password`. **Перед привлечением команды смените пароль** (раздел 7).
 4. В проект «Помощник судьи» импортированы тест-кейсы из `docs/план_тестирования.md` — **все разделы плана, 275 тест-кейсов**:
    * «Раздел 7 — Тест-кейсы по модулям»: наборы 7.1…7.12 (206 функциональных кейсов, включая 10 новых по серым зонам: AUTH-21, COMP-26…29, PART-20/21, FIN-21, CHART-12, NOTIF-15);
@@ -99,6 +100,25 @@ docker ps --format "table {{.Names}}\t{{.Status}}"
 Production-развёртывание отличается: `nginx/make_ssl.sh`, правка `.env` (SECRET_KEY, VITE_APP_API_ROOT с FQDN/IP, HTTPS) и `docker compose up`. Подробности — README репозитория и `http://<host>/docs/` → «Инсталляция».
 
 ### 4.3 Известные проблемы (Windows)
+
+> **Обновлено 29.11.2026** — решены три проблемы при перезапуске:
+
+1. **Порт 8001 запрещён Windows** («ports are not available… forbidden by its access permissions»):
+   Windows резервирует диапазоны портов (Hyper-V/WSL), у нас 7922–8221. В обоих compose-файлах
+   backend переведён на **8301** (изменены `docker-compose.yml` и `docker-compose-dev.yml`).
+2. **nginx падал с `cannot load certificate … cert.crt`**: файлы `testy/nginx/nginx-selfsigned.crt`
+   и `.key` оказались пустыми каталогами вместо файлов. Сгенерированы новые самоподписанные
+   сертификаты в `testy/nginx/certs/` (openssl из Git for Windows), пути в `testy/.env`
+   (SSL_CERT_PATH / SSL_CERT_KEY_PATH) переключены на них. Генерация при необходимости:
+   `"C:\Program Files\Git\usr\bin\openssl.exe" req -x509 -nodes -days 365 -newkey rsa:2048 -keyout testy\nginx\certs\server.key -out testy\nginx\certs\server.crt -subj "//CN=localhost"`.
+3. **Backend долго «не отвечает» после старта**: gunicorn запускает 33 воркера
+   (CPU×2+1), в dev-режиме код монтируется с Windows-диска — инициализация занимает
+   **2–5 минут** (высокий CPU в docker stats — это нормально). Проверяйте готовность:
+   `http://127.0.0.1:8301/api/v2/swagger/` → HTTP 200. Порядок запуска — только
+   **docker-compose-dev.yml** (Development deployment); prod-конфиг не адаптирован
+   под память ноутбука (воркеры убивались по OOM: «Worker was sent SIGKILL»).
+   Если frontend-контейнер оказался с командой `npm run build` (после случайного
+   prod-запуска) — пересоздать: `docker compose -f docker-compose-dev.yml up -d --build --force-recreate client nginx`.
 
 | Проблема | Причина / лечение |
 | :-- | :-- |
