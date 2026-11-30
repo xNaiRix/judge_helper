@@ -195,6 +195,12 @@ jobs:
           output: trivy-results.sarif
           severity: CRITICAL,HIGH
           ignore-unfixed: true
+          # Без этого флага trivy-action при формате SARIF снимает фильтр
+          # severity и сканирует все уровни — тогда exit-code: 1 срабатывал
+          # бы на находках Medium/Low и на High без доступных исправлений.
+          # Флаг ограничивает и SARIF-отчёт, и проверку exit-code
+          # уровнями CRITICAL/HIGH, как описано в docs/development/architecture/09-cicd.md.
+          limit-severities-for-sarif: true
           # Находка уровня CRITICAL/HIGH завершает шаг с ошибкой:
           # публикация образа в GHCR не выполняется (шаг скана — преграда).
           # Загрузка SARIF в Security при этом всё равно происходит (if: always()).
