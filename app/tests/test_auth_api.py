@@ -141,6 +141,19 @@ class TestLoginAndTokens:
         r = client.post("/auth/refresh", json={"refresh_token": body["token"]})
         assert r.status_code == 401
 
+    def test_refresh_rotates_and_revokes_old_token(self, client):
+        """Ротация refresh-токена: старый отзывается, повторное использование — 401."""
+        body = register_user(client, "rot@example.com", "Иванов Иван")
+        old_refresh = body["refresh_token"]
+        r = client.post("/auth/refresh", json={"refresh_token": old_refresh})
+        assert r.status_code == 200
+        new_refresh = r.json()["refresh_token"]
+        assert new_refresh != old_refresh
+        # Повторное использование отозванного refresh-токена отклоняется
+        assert client.post("/auth/refresh", json={"refresh_token": old_refresh}).status_code == 401
+        # Новый refresh-токен работает
+        assert client.post("/auth/refresh", json={"refresh_token": new_refresh}).status_code == 200
+
     def test_logout_revokes_tokens(self, client):
         body = register_user(client, "out@example.com", "Иванов Иван")
         r = client.post(

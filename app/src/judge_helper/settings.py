@@ -1,12 +1,33 @@
-"""Конфигурация приложения (env-переменные, значения по умолчанию для dev).
+"""Конфигурация приложения (env-переменные, безопасные значения по умолчанию).
 
 Изменение Google OAuth и других флагов выполняется конфигурацией (env),
 без релиза приложения — как требует ТЗ.
+
+Правила безопасности:
+
+* ``APP_SECRET_KEY`` не имеет литерального значения по умолчанию.
+  Если переменная не задана:
+    - при ``APP_ENV=production`` запуск приложения завершается ошибкой
+      (fail-fast — секрет подписи JWT обязан задаваться явно);
+    - в dev/test генерируется временный случайный секрет на время процесса
+      (сессии сбрасываются при перезапуске — это приемлемо для локальной
+      разработки, но не для эксплуатации).
+  Минимальная длина заданного секрета — 32 символа.
+
+* ``ECHO_EMAIL_TOKENS`` по умолчанию выключен: токены подтверждения email
+  и сброса пароля никогда не возвращаются в ответе API, если флаг не включён
+  явно (демо-стенд или автотесты). В production включение флага запрещено.
 """
 
 from __future__ import annotations
 
+import logging
 import os
+import secrets
+
+logger = logging.getLogger("judge_helper.settings")
+
+_MIN_SECRET_LENGTH = 32
 
 
 def _flag(name: str, default: str = "0") -> bool:
@@ -14,32 +35,72 @@ def _flag(name: str, default: str = "0") -> bool:
 
 
 class Settings:
-    # --- Безопасность / JWT ---
-    SECRET_KEY: str = os.environ.get("APP_SECRET_KEY", "dev-secret-поменяйте-в-продакшене")
-    ACCESS_TOKEN_TTL_MIN: int = int(os.environ.get("ACCESS_TOKEN_TTL_MIN", "480"))  # 8 часов
-    REFRESH_TOKEN_TTL_DAYS: int = int(os.environ.get("REFRESH_TOKEN_TTL_DAYS", "30"))
+    """Конфигурация читается из окружения один раз при создании экземпляра."""
 
-    # --- Feature flag: Google OAuth ---
-    GOOGLE_OAUTH_ENABLED: bool = _flag("GOOGLE_OAUTH_ENABLED")
-    GOOGLE_CLIENT_ID: str = os.environ.get("GOOGLE_CLIENT_ID", "")
-    GOOGLE_REDIRECT_URI: str = os.environ.get("GOOGLE_REDIRECT_URI", "")
+    def __init__(self) -> None:
+        # --- Окружение ---
+        self.APP_ENV: str = os.environ.get("APP_ENV", "development").strip().lower()
 
-    # --- Демо-режим: эхо токенов из «писем» (только dev; в prod выключить) ---
-    ECHO_EMAIL_TOKENS: bool = _flag("ECHO_EMAIL_TOKENS", default="1")
+        # --- Безопасность / JWT ---
+        self.SECRET_KEY: str = self._resolve_secret_key()
+        self.ACCESS_TOKEN_TTL_MIN: int = int(
+            os.environ.get("ACCESS_TOKEN_TTL_MIN", "480")
+        )  # 8 часов
+        self.REFRESH_TOKEN_TTL_DAYS: int = int(os.environ.get("REFRESH_TOKEN_TTL_DAYS", "30"))
 
-    # --- Rate limiting ---
-    RATE_LIMIT_PER_MIN: int = int(os.environ.get("RATE_LIMIT_PER_MIN", "100"))
-    LOGIN_MAX_ATTEMPTS: int = 5  # неудачных попыток входа…
-    LOGIN_WINDOW_MIN: int = 15  # …за 15 минут (ТЗ)
+        # --- Feature flag: Google OAuth ---
+        self.GOOGLE_OAUTH_ENABLED: bool = _flag("GOOGLE_OAUTH_ENABLED")
+        self.GOOGLE_CLIENT_ID: str = os.environ.get("GOOGLE_CLIENT_ID", "")
+        self.GOOGLE_REDIRECT_URI: str = os.environ.get("GOOGLE_REDIRECT_URI", "")
 
-    # --- Сроки (ТЗ) ---
-    INVITE_TTL_DAYS: int = 7  # приглашение — 1 неделя
-    RESET_TTL_HOURS: int = 24  # ссылка сброса пароля — 24 часа
-    AUDIT_RETENTION_DAYS: int = 180  # аудит-лог — 6 месяцев
-    COMPETITION_AUTODELETE_DAYS: int = 365  # автоудаление через год после завершения
+        # --- Демо-режим: эхо токенов из «писем» (по умолчанию ВЫКЛЮЧЕН) ---
+        self.ECHO_EMAIL_TOKENS: bool = _flag("ECHO_EMAIL_TOKENS", default="0")
+        if self.ECHO_EMAIL_TOKENS and self.APP_ENV == "production":
+            raise RuntimeError(
+                "ECHO_EMAIL_TOKENS=1 запрещён при APP_ENV=production: "
+                "токены сброса пароля не должны возвращаться в ответе API"
+            )
 
-    # --- Логи ---
-    DEBUG: bool = _flag("APP_DEBUG")
+        # --- Rate limiting ---
+        self.RATE_LIMIT_PER_MIN: int = int(os.environ.get("RATE_LIMIT_PER_MIN", "100"))
+        self.LOGIN_MAX_ATTEMPTS: int = 5  # неудачных попыток входа…
+        self.LOGIN_WINDOW_MIN: int = 15  # …за 15 минут (ТЗ)
+
+        # --- Сроки (ТЗ) ---
+        self.INVITE_TTL_DAYS: int = 7  # приглашение — 1 неделя
+        self.RESET_TTL_HOURS: int = 24  # ссылка сброса пароля — 24 часа
+        self.AUDIT_RETENTION_DAYS: int = 180  # аудит-лог — 6 месяцев
+        self.COMPETITION_AUTODELETE_DAYS: int = 365  # автоудаление через год после завершения
+
+        # --- Логи ---
+        self.DEBUG: bool = _flag("APP_DEBUG")
+
+    def _resolve_secret_key(self) -> str:
+        """Возвращает секрет подписи JWT или завершает запуск (fail-fast)."""
+        env_value = os.environ.get("APP_SECRET_KEY", "").strip()
+        if env_value:
+            if len(env_value) < _MIN_SECRET_LENGTH:
+                raise RuntimeError(
+                    "APP_SECRET_KEY слишком короткий (минимум "
+                    f"{_MIN_SECRET_LENGTH} символов). Сгенерируйте надёжный секрет: "
+                    'python -c "import secrets; print(secrets.token_urlsafe(48))"'
+                )
+            return env_value
+
+        if self.APP_ENV == "production":
+            raise RuntimeError(
+                "APP_SECRET_KEY не задан: в production запуск запрещён. "
+                "Сгенерируйте секрет: "
+                'python -c "import secrets; print(secrets.token_urlsafe(48))" '
+                "и задайте его через переменную окружения или файл .env"
+            )
+
+        ephemeral = secrets.token_urlsafe(48)
+        logger.warning(
+            "APP_SECRET_KEY не задан — используется временный случайный секрет "
+            "(все сессии сбросятся при перезапуске). Задайте APP_SECRET_KEY."
+        )
+        return ephemeral
 
 
 settings = Settings()

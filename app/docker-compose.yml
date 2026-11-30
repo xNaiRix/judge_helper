@@ -12,10 +12,13 @@ services:
     ports:
       - "${APP_PORT:-8000}:8000"
     environment:
-      # В продакшене обязательно задайте свой секрет!
-      APP_SECRET_KEY: ${APP_SECRET_KEY:-dev-secret-change-me}
-      # 1 — демо-режим: токены подтверждения email возвращаются в API.
-      ECHO_EMAIL_TOKENS: ${ECHO_EMAIL_TOKENS:-1}
+      # Секрет обязателен: без него приложение использует временный случайный
+      # ключ (сессии сбрасываются при перезапуске). Сгенерируйте:
+      #   python -c "import secrets; print(secrets.token_urlsafe(48))"
+      APP_SECRET_KEY: ${APP_SECRET_KEY:-}
+      # Демо-режим ВЫКЛЮЧЕН по умолчанию: токены подтверждения email и сброса
+      # пароля не возвращаются в API. Включать только на локальном стенде.
+      ECHO_EMAIL_TOKENS: ${ECHO_EMAIL_TOKENS:-0}
       RATE_LIMIT_PER_MIN: ${RATE_LIMIT_PER_MIN:-100}
       DATABASE_URL: sqlite:////data/judge_helper.db
     volumes:

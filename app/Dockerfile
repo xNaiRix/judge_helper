@@ -19,6 +19,12 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 # ---------- Этап 2: минимальный runtime ----------
 FROM python:3.11-slim AS runtime
 
+# Доверенные прокси: заголовок X-Forwarded-For принимается только от частных
+# сетей (шлюз внутри docker-сети). Значение "*" позволяло подменить IP клиента
+# и обойти rate limiting (аудит безопасности H-1). Поддержка CIDR-сетей
+# требует uvicorn >= 0.30.
+ENV FORWARDED_ALLOW_IPS=127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONPATH=/app/src \
@@ -52,8 +58,8 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 
 STOPSIGNAL SIGTERM
 
+# Список доверенных прокси берётся из ENV FORWARDED_ALLOW_IPS (см. выше).
 CMD ["uvicorn", "judge_helper.asgi:app", \
      "--host", "0.0.0.0", \
      "--port", "8000", \
-     "--proxy-headers", \
-     "--forwarded-allow-ips", "*"]
+     "--proxy-headers"]

@@ -176,6 +176,16 @@ def refresh(data: RefreshIn, request: Request, db: Session = Depends(get_db)):
     if user is None or user.token_version != payload.get("ver", -1):
         raise HTTPException(status_code=401, detail="Сессия завершена — войдите заново")
 
+    # Ротация refresh-токена (защита от кражи): предъявленный токен отзывается
+    # до выдачи новой пары, поэтому повторное его использование обнаруживается
+    # проверкой выше и завершается 401.
+    db.add(
+        RevokedToken(
+            jti=payload["jti"],
+            expires_at=utcnow() + timedelta(days=settings.REFRESH_TOKEN_TTL_DAYS),
+        )
+    )
+    db.commit()
     return RefreshOut(**_issue_tokens(user))
 
 

@@ -59,6 +59,13 @@ def main() -> None:
             },
         ),
     )
+    if not reg.get("confirmation_token"):
+        print(
+            "     Сервер не вернул confirmation_token: демо-режим выключен.\n"
+            "     Запустите сервер с ECHO_EMAIL_TOKENS=1 (только для локального стенда!),\n"
+            "     например добавьте ECHO_EMAIL_TOKENS=1 в .env рядом с docker-compose файлом."
+        )
+        sys.exit(1)
     ok(
         "Подтверждение email",
         client.post("/auth/confirm-email", json={"token": reg["confirmation_token"]}),

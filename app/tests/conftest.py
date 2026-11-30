@@ -16,6 +16,14 @@ def fast_password_hashing(monkeypatch):
     monkeypatch.setattr(security, "ITERATIONS", 1_000)
 
 
+@pytest.fixture(autouse=True)
+def demo_echo_tokens(monkeypatch):
+    """Демо-режим включается ТОЛЬКО в тестах (в production по умолчанию выключен)."""
+    from judge_helper import settings as settings_module
+
+    monkeypatch.setattr(settings_module.settings, "ECHO_EMAIL_TOKENS", True)
+
+
 @pytest.fixture()
 def client() -> TestClient:
     """Клиент с изолированной in-memory базой (каждый тест — чистая БД)."""

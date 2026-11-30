@@ -33,12 +33,18 @@ services:
     image: ${JUDGE_IMAGE:?Задайте JUDGE_IMAGE=ghcr.io/<owner>/<repo>/judge-helper:latest в файле .env рядом с docker-compose.deploy.yml}
     # Всегда подтягивать самый свежий образ из GHCR перед запуском.
     pull_policy: always
-    ports:
-      - "${APP_PORT:-8000}:8000"
+    # Порт приложения НЕ публикуется на хост: доступ только через HTTPS-шлюз
+    # Caddy. Прямой доступ по HTTP в обход TLS и подмена X-Forwarded-For
+    # исключены (аудит безопасности H-1).
     environment:
-      APP_SECRET_KEY: ${APP_SECRET_KEY:-demo-secret-change-me}
-      # Демо-режим: токены подтверждения email / сброса пароля возвращаются в API и видны в UI.
-      ECHO_EMAIL_TOKENS: ${ECHO_EMAIL_TOKENS:-1}
+      # Секрет обязателен: deploy-стенд считается production-подобным
+      # окружением, запуск без явного секрета невозможен (fail-fast).
+      # Сгенерируйте и добавьте в .env:
+      #   python -c "import secrets; print(secrets.token_urlsafe(48))"
+      APP_SECRET_KEY: ${APP_SECRET_KEY:?Задайте APP_SECRET_KEY в файле .env (python -c "import secrets; print(secrets.token_urlsafe(48))")}
+      # Демо-режим ВЫКЛЮЧЕН: токены подтверждения email / сброса пароля
+      # возвращаются в API только если явно включить (небезопасно).
+      ECHO_EMAIL_TOKENS: ${ECHO_EMAIL_TOKENS:-0}
       RATE_LIMIT_PER_MIN: ${RATE_LIMIT_PER_MIN:-100}
       DATABASE_URL: sqlite:////data/judge_helper.db
     volumes:

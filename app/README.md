@@ -76,11 +76,17 @@ docker compose up --build             # http://127.0.0.1:8000/ (данные —
 
 # или вручную
 docker build -t judge-helper .
-docker run --rm -p 8000:8000 -e APP_SECRET_KEY=secret -v judge_data:/data judge-helper
+docker run --rm -p 8000:8000 ^
+  -e APP_SECRET_KEY=%RANDOM_SECRET% ^
+  -v judge_data:/data judge-helper
+
+# где RANDOM_SECRET — сгенерированный секрет (минимум 32 символа):
+#   PowerShell:  $env:RANDOM_SECRET = python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
 * Образ: multi-stage (venv собирается в builder), пользователь `app` (non-root), шрифты DejaVu для PDF-отчётов;
-* переменные: `APP_SECRET_KEY`, `ECHO_EMAIL_TOKENS` (по умолчанию 1 — демо), `RATE_LIMIT_PER_MIN`, `DATABASE_URL` (по умолчанию `sqlite:////data/judge_helper.db`);
+* переменные: `APP_SECRET_KEY`, `ECHO_EMAIL_TOKENS` (по умолчанию 0 — демо-режим выключен), `RATE_LIMIT_PER_MIN`, `DATABASE_URL` (по умолчанию `sqlite:////data/judge_helper.db`);
+* безопасность конфигурации: `APP_SECRET_KEY` не имеет значения по умолчанию — без него приложение использует временный случайный секрет (сессии сбрасываются при перезапуске), а при `APP_ENV=production` запуск без секрета завершается ошибкой; минимальная длина секрета — 32 символа.
 * healthcheck: `GET /health`.
 
 * Веб-интерфейс: http://127.0.0.1:8000/
@@ -95,13 +101,22 @@ docker run --rm -p 8000:8000 -e APP_SECRET_KEY=secret -v judge_data:/data judge-
 | Переменная | По умолчанию | Описание |
 | :--- | :--- | :--- |
 | `DATABASE_URL` | `sqlite:///./judge_helper.db` | БД (можно PostgreSQL) |
-| `APP_SECRET_KEY` | dev-значение | секрет подписи JWT (сменить в prod!) |
+| `APP_SECRET_KEY` | не задано | секрет подписи JWT, минимум 32 символа. Не задан: dev — временный случайный секрет (сессии сбрасываются при перезапуске), `APP_ENV=production` — запуск запрещён |
+| `APP_ENV` | `development` | окружение; `production` включает строгие проверки конфигурации |
 | `GOOGLE_OAUTH_ENABLED` | `0` | feature flag Google OAuth |
 | `GOOGLE_CLIENT_ID` | — | клиент Google OAuth |
-| `ECHO_EMAIL_TOKENS` | `1` | демо-режим: токены писем в ответе API (выключить в prod) |
+| `ECHO_EMAIL_TOKENS` | `0` | демо-режим: токены писем в ответе API (небезопасно; запрещён при `APP_ENV=production`) |
 | `RATE_LIMIT_PER_MIN` | `100` | лимит запросов с одного IP |
 | `ACCESS_TOKEN_TTL_MIN` / `REFRESH_TOKEN_TTL_DAYS` | 480 / 30 | срок жизни токенов |
 | `APP_DEBUG` | `0` | DEBUG-логи (только dev/staging) |
+
+Сгенерировать надёжный секрет:
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+**Ротация refresh-токенов:** каждый вызов `POST /auth/refresh` отзывает предъявленный refresh-токен; его повторное использование возвращает `401` (защита от кражи токена).
 
 ## Тесты и покрытие
 

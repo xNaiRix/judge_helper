@@ -175,7 +175,7 @@ jobs:
           set -euo pipefail
           trap 'docker rm -f judge-helper-smoke >/dev/null 2>&1 || true' EXIT
           docker run -d --name judge-helper-smoke -p 18000:8000 \
-            -e APP_SECRET_KEY=ci-secret \
+            -e APP_SECRET_KEY=ci-smoke-secret-0123456789abcdef0123456789abcdef \
             -e ECHO_EMAIL_TOKENS=0 \
             "${{ steps.ref.outputs.ref }}"
           ok=""
