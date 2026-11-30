@@ -1,0 +1,13 @@
+# Исключения скана Trivy (уровни CRITICAL/HIGH останавливают сборку — exit-code 1).
+# Каждое исключение сопровождается обоснованием и условием пересмотра.
+
+# CVE-2025-47273 (setuptools, HIGH: Path Traversal Vulnerability in
+# setuptools PackageIndex). В образе setuptools 84.2.1 (исправленная
+# версия). Находка возникает из манифеста библиотек, вшитых в pip
+# (pip/_vendor/vendor.txt и pip/_vendor/bom.cdx.json, запись
+# setuptools==70.3.0): каталога pip/_vendor/setuptools в образе нет,
+# уязвимый модуль PackageIndex физически не поставляется.
+# Условие пересмотра: удалить строку, когда новая версия pip перестанет
+# упоминать setuptools в vendor.txt, либо если в образе появится
+# каталог pip/_vendor/setuptools.
+CVE-2025-47273
