@@ -5,7 +5,7 @@
 протоколам взаимодействует».
 
 **Источники:** `app/Dockerfile`, `app/docker-compose.yml`, `docker-compose.deploy.yml`,
-`app/src/judge_helper/asgi.py`, `testy/docker-compose-dev.yml`, `testy/nginx/testy-dev.conf.template`.
+`app/src/judge_helper/asgi.py`.
 
 ## Диаграмма
 
@@ -36,29 +36,13 @@ flowchart TB
         actions -->|"docker push<br/>Registry API v2"| ghcr
     end
 
-    subgraph testy["TestY (внешняя система, self-hosted)"]
-        tnginx["nginx<br/><i>[Container: nginx 1.25.1]</i><br/>порт 80"]
-        tfront["Frontend<br/><i>[Container: Vite dev server]</i><br/>порт 3000"]
-        tback["Backend<br/><i>[Container: Django + gunicorn]</i><br/>порт 8000 внутри, 8301 снаружи"]
-        tpool["PgBouncer<br/><i>[Container: пул соединений]</i><br/>порт 5436"]
-        tdb[("PostgreSQL<br/><i>[Container: 14.5]</i><br/>порт 5435")]
-        tredis[("Redis<br/><i>[Container: кэш/очереди]</i><br/>порт 6380")]
-        tcelery["Celery<br/><i>[Container: фоновые задачи]</i><br/>без внешнего порта"]
-        tnginx -->|"/ → proxy"| tfront
-        tnginx -->|"/api, /admin, /swagger<br/>→ proxy"| tback
-        tback -->|"SQL"| tpool
-        tpool -->|"SQL"| tdb
-        tback -->|"кэш, брокер"| tredis
-        tcelery -->|"очередь"| tredis
-        tcelery -->|"SQL"| tpool
-    end
+    testy["TestY<br/><i>[External System: инструмент TMS]</i><br/>Веб-интерфейс: кейсы → планы → прогоны → результаты"]
 
     judge -->|"HTTPS через шлюз<br/>или HTTP локально"| gw
     admin -->|"HTTPS через шлюз<br/>или HTTP локально"| gw
-    qa -->|"HTTPS"| tnginx
+    qa -->|"HTTPS<br/>браузер, веб-интерфейс TestY"| testy
     dev -->|"git push<br/>HTTPS"| actions
     ghcr -.->|"docker pull<br/>при деплое"| api
-    qa -.->|"заведение кейсов<br/>веб-интерфейс"| tback
 ```
 
 ## Таблица контейнеров
@@ -72,13 +56,7 @@ flowchart TB
 | **Сертификат и ключ HTTPS** | Самоподписанный X.509 | Подтверждение имени сервера и шифрование соединения | — | Volume `judge-helper-demo_certs` |
 | **GitHub Actions** | Ubuntu runner | Линт, тесты, smoke, сборка и публикация образа | — | Временный раннер |
 | **GHCR** | Docker Registry v2 | Хранение версий образа (`latest`, ветки, `sha-*`, semver) | — | Внешний сервис |
-| **nginx (TestY)** | nginx 1.25.1 | Единая точка входа TestY: статика, прокси на frontend и backend, документация `/docs/` | 80 (dev), 80/443 (prod) | Конфигурация в `testy/nginx/` |
-| **Frontend (TestY)** | Node 18, Vite | Интерфейс TestY; в dev-режиме — dev-сервер с горячей перезагрузкой | 3000 | Код в `testy/frontend` |
-| **Backend (TestY)** | Django, gunicorn, UvicornWorker | REST API TestY, кейсы, планы, прогоны | 8000 внутри, 8301 наружу | PostgreSQL |
-| **PgBouncer (TestY)** | PgBouncer | Пул соединений к PostgreSQL | 5436 | — |
-| **PostgreSQL (TestY)** | PostgreSQL 14.5 | Данные TestY | 5435 | Volume `volumes/pg-data` |
-| **Redis (TestY)** | Redis | Кэш и брокер задач Celery | 6380 | Volume `volumes/redis_data` |
-| **Celery (TestY)** | Celery worker | Фоновые задачи TestY | — | Redis + PostgreSQL |
+| **TestY** | Готовое стороннее программное обеспечение (TMS) | Хранение тест-кейсов, планов прогонов и результатов; команда работает через веб-интерфейс | 80 (веб-интерфейс) | Внешний инструмент; внутреннее устройство не рассматривается |
 
 ## Пояснения к связям
 
@@ -95,14 +73,16 @@ flowchart TB
    устройств используется только HTTPS-адрес. Сертификат самоподписанный и хранится в томе
    `certs`, поэтому переживает пересоздание контейнера. Подробности —
    [`../instructions/доступ_по_локальной_сети_и_https.md`](../instructions/доступ_по_локальной_сети_и_https.md).
-4. **TestY — отдельная система со своим стеком.** nginx проксирует `/` на frontend (3000),
-   а `/api`, `/admin`, `/swagger` — на backend (8000 внутри контейнера). Наружу backend
-   опубликован на **8301**, потому что порты из диапазона 8000-х на этом ноутбуке попадают
-   в зарезервированные Windows-диапазоны (подробности — [04-deployment.md](04-deployment.md)).
+4. **TestY показан одной внешней системой.** Это готовое стороннее программное обеспечение,
+   которое команда использует как инструмент управления тестированием. Внутренние службы
+   и хранилища TestY в комплект диаграмм не входят: значимы только веб-интерфейс, порядок
+   работы команды (кейс → план → прогон → результат) и адрес, по которому открывается интерфейс
+   (см. [04-deployment.md](04-deployment.md)).
 5. **Образ из GHCR — артефакт поставки приложения.** Локальный деплой не собирает код заново,
    а скачивает готовый образ (`pull_policy: always`) — см. [09-cicd.md](09-cicd.md).
-6. **Кейсы в TestY заводятся вручную через веб-интерфейс.** База данных TestY напрямую
-   не изменяется: это сохраняет независимость от её внутренней схемы и от версии системы.
+6. **Кейсы в TestY заводятся вручную через веб-интерфейс.** Команда не обращается
+   к программному интерфейсу TestY и к его базе данных, поэтому работа не зависит
+   от версии и внутренней схемы этого инструмента.
 
 ## Границы доверия на этом уровне
 

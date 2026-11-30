@@ -2,8 +2,10 @@
 
 Комплект диаграмм описывает **фактическую реализацию** учебного проекта «Помощник судьи»
 (репозиторий `xNaiRix/judge_helper`): код приложения в `app/src/judge_helper`, конфигурацию
-Docker/CI, стек TestY и документацию. Все схемы выполнены в **Mermaid** и встроены в Markdown,
-поэтому отображаются прямо в VS Code и в веб-интерфейсе GitHub без внешних инструментов.
+Docker/CI и документацию. Внешние инструменты, включая TestY, показаны как готовые программы
+(«чёрные ящики»): рассматриваются их интерфейсы и роль в процессе, но не внутреннее устройство.
+Все схемы выполнены в **Mermaid** и встроены в Markdown, поэтому отображаются прямо в VS Code
+и в веб-интерфейсе GitHub без внешних инструментов.
 
 ## Состав комплекта
 
@@ -39,7 +41,7 @@ Docker/CI, стек TestY и документацию. Все схемы вып�
 | **Сервисный слой** | Правила доступа, аудит, уведомления, регламентные операции | `services.py` |
 | **Слой безопасности** | PBKDF2-хеши паролей, JWT HS256, отзыв токенов | `security.py`, `deps.py` |
 | **Хранилище SQLite** | Файл БД `judge_helper.db` в volume `/data` | `database.py`, `Dockerfile` |
-| **TestY** | Self-hosted система управления тестированием (TMS) | `testy/` |
+| **TestY** | Внешний инструмент управления тестированием (TMS): используется через веб-интерфейс, внутреннее устройство не рассматривается | `docs/development/instructions/testy_руководство_тестировщика.md` |
 | **GitHub** | Репозиторий, GitHub Actions, Packages (GHCR), Security | `.github/workflows/ci.yml` |
 | **GHCR** | GitHub Container Registry; образ `ghcr.io/xnairix/judge_helper/judge-helper` | `ci.yml`, `docker-compose.deploy.yml` |
 | **YouGile** | Внешний таск-трекер задач команды | `docs/development/instructions/testy_руководство.md` |
@@ -82,5 +84,5 @@ Docker/CI, стек TestY и документацию. Все схемы вып�
 | Округление half-to-even, `None` вместо нуля | `utils.py` (`round2`, `mean`) |
 | Завершение блокируется при неоценённых участниках | `routers/competitions.py` (`finish_competition`) |
 | Пайплайн: lint → tests (3.11/3.12) → smoke → образ → Trivy → GHCR | `.github/workflows/ci.yml` |
-| Порты приложения задаются в `.env` (`APP_PORT`, `APP_HTTPS_PORT`); TestY закреплён на 8301 из-за зарезервированных диапазонов Windows | `docker-compose.deploy.yml`, `testy/docker-compose-dev.yml`, `docs/development/instructions/доступ_по_локальной_сети_и_https.md` |
+| Порты приложения задаются в `.env` (`APP_PORT`, `APP_HTTPS_PORT`); TestY запускается отдельно и имеет собственный адрес | `docker-compose.deploy.yml`, `docs/development/instructions/доступ_по_локальной_сети_и_https.md` |
 | Самоподписанный сертификат: имена, срок, порядок перевыпуска | `Caddyfile`, `deploy.ps1`, `docs/development/instructions/доступ_по_локальной_сети_и_https.md` |

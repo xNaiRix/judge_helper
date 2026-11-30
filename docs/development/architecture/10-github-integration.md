@@ -110,7 +110,7 @@ flowchart TB
 | Push «зависает» без вывода | Скрытый запрос учётных данных | Проверить credential manager | Настроить credential helper или использовать PAT |
 | `denied` при `docker pull` | Пакет GHCR приватный | Открыть пакет в GitHub → Packages | Сделать пакет публичным или `docker login ghcr.io` |
 | `Unable to resolve action …@0.28.0` | Указана несуществующая версия действия | Проверить теги действия в его репозитории | Использовать существующий тег (`v0.36.0`) |
-| `ports are not available … forbidden` | Порт в зарезервированном диапазоне Windows; диапазоны пересоздаются при каждой загрузке | `netsh interface ipv4 show excludedportrange protocol=tcp` | Сменить внешний порт в `.env` (`APP_PORT`, `APP_HTTPS_PORT`) либо порт TestY (8301) |
+| `ports are not available … forbidden` | Порт в зарезервированном диапазоне Windows; диапазоны пересоздаются при каждой загрузке | `netsh interface ipv4 show excludedportrange protocol=tcp` | Сменить внешний порт в `.env` (`APP_PORT`, `APP_HTTPS_PORT`) либо адрес, по которому запускается TestY |
 | «Sign in to view logs» | GitHub требует авторизации для просмотра логов Actions | — | Войти в GitHub в браузере |
 | `dependabot[bot]`, метка **Bot** | PR создал сервисный бот обновления зависимостей | Автор события в списке прогонов | Это норма: мержить при зелёных тестах или закрыть PR |
 | Предупреждение «Node.js 20 is deprecated» | Устаревшая версия действия | Аннотация в прогоне | Обновить версии действий (в проекте — через dependabot) |
