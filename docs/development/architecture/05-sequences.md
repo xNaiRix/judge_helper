@@ -278,5 +278,5 @@ sequenceDiagram
 ## Связь со следующими диаграммами
 
 - Подробная схема пайплайна и его джоб — [09-cicd.md](09-cicd.md).
-- Сетевые детали push, DNS, TLS и ошибки доступа — [10-github-integration.md](10-github-integration.md).
+- Используемые сервисы GitHub, права доступа и типовые отклонения — [10-github-integration.md](10-github-integration.md).
 - Состояния соревнования, приглашения и токенов — [08-state-machines.md](08-state-machines.md).

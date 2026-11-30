@@ -135,6 +135,6 @@ deploy.cmd
 
 ## Связь со следующими диаграммами
 
-- Сетевые детали push, DNS, TLS и матрица ошибок доступа — [10-github-integration.md](10-github-integration.md).
+- Используемые сервисы GitHub, права доступа и типовые отклонения — [10-github-integration.md](10-github-integration.md).
 - Порты и размещение контейнеров — [04-deployment.md](04-deployment.md).
 - Сценарий «push → образ → запуск» во времени — [05-sequences.md](05-sequences.md), сценарий 6.
