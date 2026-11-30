@@ -2,6 +2,6 @@ fastapi>=0.110,<1.0
 # >= 0.30: поддержка CIDR-сетей в FORWARDED_ALLOW_IPS (доверенные прокси)
 uvicorn[standard]>=0.30
 sqlalchemy>=2.0
-pyjwt>=2.8
+pyjwt>=2.15.1
 pillow>=13.0.0
 reportlab>=4.0
