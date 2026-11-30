@@ -133,9 +133,9 @@ pytest --cov=judge_helper --cov-report=term-missing   # с покрытием
 
 * GitHub Actions: [`.github/workflows/ci.yml`](../.github/workflows/ci.yml):
   * `lint` — `ruff check` + `ruff format --check`;
-  * `test` — pytest на Python 3.11 и 3.12, coverage ≥80%, junit-артефакты;
+  * `test` — pytest на Python 3.11, coverage ≥80%, junit-артефакты;
   * `smoke` — проверка `/health` и веб-интерфейса;
-  * `docker` — сборка образа → smoke в контейнере → Trivy (CRITICAL/HIGH в GitHub Security) → публикация в GHCR (ветка `main` и теги `v*`; PR — только сборка);
+  * `docker` — сборка образа → smoke в контейнере → Trivy (сканер уязвимостей: находка CRITICAL/HIGH останавливает сборку — `exit-code: 1`; отчёт SARIF → вкладка Security) → публикация в GHCR (ветка `main` и теги `v*`; PR — только сборка);
   * Dependabot автоматически обновляет pip-, Actions- и Docker-зависимости.
 
 ## Сквозной демо-сценарий

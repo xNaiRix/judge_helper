@@ -42,7 +42,7 @@ sequenceDiagram
     GIT->>GH: POST /git-receive-pack (pack-объекты)
     GH-->>GIT: обновление ссылок (refs)
     GH->>CI: событие push → запуск workflow
-    CI->>CI: линт → тесты (3.11/3.12) → smoke
+    CI->>CI: линт → тесты (3.11) → smoke
     CI->>CI: сборка образа → smoke в контейнере → Trivy
     CI->>REG: docker push (GITHUB_TOKEN, packages: write)
     D->>DC: docker compose -f docker-compose.deploy.yml up -d
@@ -150,7 +150,7 @@ flowchart TB
 ## 10.8. Что считается успешным итогом
 
 1. `git push` завершается без ошибок, в GitHub появляется новый коммит.
-2. В Actions появляется прогон; джобы `lint`, `test` (3.11 и 3.12), `smoke` — зелёные.
+2. В Actions появляется прогон; джобы `lint`, `test` (3.11), `smoke` — зелёные.
 3. Джоба «Образ» публикует теги в GHCR, ссылка на пакет доступна в Summary.
 4. `docker compose -f docker-compose.deploy.yml up -d` скачивает образ и поднимает приложение.
 5. `GET /health` возвращает `{"status":"ok"}`.

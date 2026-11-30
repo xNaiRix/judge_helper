@@ -83,6 +83,6 @@ Docker/CI и документацию. Внешние инструменты, в
 | LWW-синхронизация оценок, `conflict_overwritten` | `routers/scores.py`, `services.py` |
 | Округление half-to-even, `None` вместо нуля | `utils.py` (`round2`, `mean`) |
 | Завершение блокируется при неоценённых участниках | `routers/competitions.py` (`finish_competition`) |
-| Пайплайн: lint → tests (3.11/3.12) → smoke → образ → Trivy → GHCR | `.github/workflows/ci.yml` |
+| Пайплайн: lint → tests (3.11) → smoke → образ → Trivy → GHCR | `.github/workflows/ci.yml` |
 | Порты приложения задаются в `.env` (`APP_PORT`, `APP_HTTPS_PORT`); TestY запускается отдельно и имеет собственный адрес | `docker-compose.deploy.yml`, `docs/development/instructions/доступ_по_локальной_сети_и_https.md` |
 | Самоподписанный сертификат: имена, срок, порядок перевыпуска | `Caddyfile`, `deploy.ps1`, `docs/development/instructions/доступ_по_локальной_сети_и_https.md` |

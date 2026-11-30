@@ -11,9 +11,13 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
 WORKDIR /build
 
 COPY requirements.txt ./
+# wheel в базовом образе уязвим (Trivy: HIGH — «Privilege Escalation or
+# Arbitrary Code Execution via malicious wheel file unpacking»), поэтому
+# ставим исправленную версию до установки зависимостей.
 RUN --mount=type=cache,target=/root/.cache/pip \
     python -m venv /opt/venv \
     && /opt/venv/bin/pip install --upgrade pip \
+    && /opt/venv/bin/pip install --upgrade "wheel>=0.45.1" \
     && /opt/venv/bin/pip install -r requirements.txt
 
 # ---------- Этап 2: минимальный runtime ----------
@@ -35,6 +39,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN apt-get update \
     && apt-get install -y --no-install-recommends fonts-dejavu-core curl \
     && rm -rf /var/lib/apt/lists/*
+
+# Обновление wheel в системных пакетах runtime-этапа: базовый образ содержит
+# уязвимую версию, которую видит Trivy при скане готового образа.
+RUN pip install --no-cache-dir --upgrade "wheel>=0.45.1"
 
 # Непривилегированный пользователь (принцип наименьших прав).
 RUN groupadd --gid 1000 app \

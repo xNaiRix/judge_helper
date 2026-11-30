@@ -12,8 +12,7 @@ flowchart TB
 
     subgraph ci["GitHub Actions (ubuntu-latest)"]
         lint["Джоба 1. Линтер (ruff)<br/>ruff check src tests scripts<br/>ruff format --check"]
-        t311["Джоба 2a. Тесты, Python 3.11<br/>pytest + coverage ≥ 80%<br/>junit + coverage.xml"]
-        t312["Джоба 2b. Тесты, Python 3.12<br/>тот же набор, fail-fast: false"]
+        t311["Джоба 2. Тесты, Python 3.11<br/>pytest + coverage ≥ 80%<br/>junit + coverage.xml"]
         smoke["Джоба 3. Smoke<br/>/health = status ok<br/>главная страница содержит<br/>«Помощник судьи»"]
         docker["Джоба 4. Образ<br/>needs: lint, test, smoke"]
     end
@@ -21,7 +20,7 @@ flowchart TB
     subgraph img["Джоба 4 по шагам"]
         b1["Сборка образа (Buildx, кэш GHA)"]
         b2["Smoke в контейнере<br/>порт 18000, /health, логи при провале"]
-        b3["Скан Trivy<br/>CRITICAL/HIGH → SARIF"]
+        b3["Скан Trivy<br/>CRITICAL/HIGH → SARIF<br/>находка → провал (exit-code 1)"]
         b4["Загрузка SARIF в Security"]
         b5["Публикация в GHCR<br/>только не для PR"]
     end
@@ -32,11 +31,9 @@ flowchart TB
     trig --> conc
     conc --> lint
     conc --> t311
-    conc --> t312
     conc --> smoke
     lint --> docker
     t311 --> docker
-    t312 --> docker
     smoke --> docker
     docker --> b1 --> b2 --> b3 --> b4 --> b5
     b5 --> ghcr
@@ -44,7 +41,6 @@ flowchart TB
 
     lint -.->|"красный"| stop["Остановка: последующие джобы skipped"]
     t311 -.->|"красный"| stop
-    t312 -.->|"красный"| stop
     smoke -.->|"красный"| stop
     b2 -.->|"красный"| stop
     b3 -.->|"красный"| stop
@@ -69,7 +65,7 @@ stateDiagram-v2
 | № | Джоба | Что проверяет | Артефакты | Блокирует образ |
 | :- | :--- | :--- | :--- | :--- |
 | 1 | **Линтер (ruff)** | Стиль, ошибки, импорты (I001), форматирование | — | Да |
-| 2 | **Тесты (Python 3.11 и 3.12)** | 211 автотестов, покрытие ≥ 80%, совместимость версий | `test-reports`: `coverage.xml`, `report.xml` (14 дней) | Да |
+| 2 | **Тесты (Python 3.11)** | 211 автотестов, покрытие ≥ 80% | `test-reports`: `coverage.xml`, `report.xml` (14 дней) | Да |
 | 3 | **Smoke-проверка** | Приложение запускается, `/health` и главная страница отвечают | — | Да |
 | 4 | **Образ** | Сборка, запуск контейнера, уязвимости, публикация | SARIF в Security, теги в Summary | — |
 

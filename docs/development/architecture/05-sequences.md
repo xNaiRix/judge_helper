@@ -251,11 +251,7 @@ sequenceDiagram
     D->>GH: git push (ветка main или demo/*)
     GH->>CI: событие push запускает workflow
     CI->>CI: линтер (ruff check + format)
-    par матрица тестов
-        CI->>CI: pytest, Python 3.11 (coverage ≥ 80%)
-    and
-        CI->>CI: pytest, Python 3.12 (coverage ≥ 80%)
-    end
+    CI->>CI: pytest, Python 3.11 (coverage ≥ 80%)
     CI->>CI: smoke: /health и главная страница
     alt любая проверка красная
         CI-->>GH: прогон failure, образ не собирается
