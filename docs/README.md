@@ -14,14 +14,14 @@
 | Если нужно… | Открывайте |
 | :--- | :--- |
 | Понять, что требуется от продукта | [`development/requirements/ТЗ.md`](development/requirements/ТЗ.md) |
-| Увидеть, как требования превратились в проверки | [`development/testing/план_тестирования.md`](development/testing/план_тестирования.md) |
+| Увидеть, как требования превратились в проверки | План № 3 в Test IT. [Как открыть план](development/instructions/test_it.md#ручная-проверка) |
 | Узнать, какие дефекты найдены и как они закрыты | [`development/testing/баг_репорты.md`](development/testing/баг_репорты.md) |
 | Прочитать итоговый вердикт о качестве | [`development/testing/отчёт_о_тестировании.md`](development/testing/отчёт_о_тестировании.md) |
 | Разобраться в устройстве приложения | [`development/architecture/README.md`](development/architecture/README.md) |
 | Научиться пользоваться продуктом | [`development/user-flow/руководство_пользователя.md`](development/user-flow/руководство_пользователя.md) |
 | Быстро войти в проект (онбординг) | [`development/instructions/онбординг_за_2_часа.md`](development/instructions/онбординг_за_2_часа.md) |
 | Открыть приложение с других устройств в сети Wi-Fi, включить HTTPS | [`development/instructions/доступ_по_локальной_сети_и_https.md`](development/instructions/доступ_по_локальной_сети_и_https.md) |
-| Поднять и настроить TestY | [`development/instructions/testy_руководство.md`](development/instructions/testy_руководство.md) |
+| Открыть проект в Test IT и настроить передачу результатов | [`development/instructions/test_it.md`](development/instructions/test_it.md) |
 | Начать готовиться к защите | [`defense/roadmap.md`](defense/roadmap.md) |
 | Вспомнить порядок выступления | [`defense/сценарий_защиты.md`](defense/сценарий_защиты.md) |
 
@@ -30,10 +30,10 @@
 | Каталог | Содержание |
 | :--- | :--- |
 | [`requirements/`](development/requirements/README.md) | Техническое задание — исходный список требований |
-| [`testing/`](development/testing/README.md) | План тестирования, распределение задач, реестр дефектов, итоговый отчёт |
+| [`testing/`](development/testing/README.md) | План тестирования, реестр дефектов, итоговый отчёт. Исполнители и сроки задач ведутся в YouGile |
 | [`architecture/`](development/architecture/README.md) | Комплект диаграмм (C4, развёртывание, последовательности, потоки данных, модель данных, состояния, CI/CD, работа с GitHub) и техническое описание приложения |
 | [`user-flow/`](development/user-flow/README.md) | Руководство пользователя: сценарии работы с продуктом |
-| [`instructions/`](development/instructions/README.md) | Онбординг команды, руководство по сетевому доступу и HTTPS, руководства по системе управления тестированием TestY |
+| [`instructions/`](development/instructions/README.md) | Онбординг команды, руководство по сетевому доступу и HTTPS, руководства по системе управления тестированием Test IT |
 | [`materials/`](development/materials/README.md) | Исходные материалы лекционного курса |
 
 ## Состав ветки `defense`

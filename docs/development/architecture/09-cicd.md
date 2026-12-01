@@ -12,7 +12,8 @@ flowchart TB
 
     subgraph ci["GitHub Actions (ubuntu-latest)"]
         lint["Джоба 1. Линтер (ruff)<br/>ruff check src tests scripts<br/>ruff format --check"]
-        t311["Джоба 2. Тесты, Python 3.11<br/>pytest + coverage ≥ 80%<br/>junit + coverage.xml"]
+        t311["Джоба 2. Тесты, Python 3.11<br/>pytest + coverage ≥ 80%<br/>JUnit, coverage.xml и Allure"]
+        publish["Джоба 5. Отправка результатов<br/>Test IT, основная ветка"]
         smoke["Джоба 3. Smoke<br/>/health = status ok<br/>главная страница содержит<br/>«Помощник судьи»"]
         docker["Джоба 4. Образ<br/>needs: lint, test, smoke"]
     end
@@ -34,12 +35,13 @@ flowchart TB
     conc --> smoke
     lint --> docker
     t311 --> docker
+    t311 -->|"отчёт pytest"| publish
     smoke --> docker
     docker --> b1 --> b2 --> b3 --> b4 --> b5
     b5 --> ghcr
     ghcr -.->|"docker pull"| deploy
 
-    lint -.->|"красный"| stop["Остановка: последующие джобы skipped"]
+    lint -.->|"ошибка"| stop["Остановка сборки образа"]
     t311 -.->|"красный"| stop
     smoke -.->|"красный"| stop
     b2 -.->|"красный"| stop
@@ -57,7 +59,7 @@ stateDiagram-v2
     in_progress --> failure: хотя бы одна джоба красная
     in_progress --> cancelled: новый push в ту же ветку
     success --> [*]: образ опубликован (для не-PR)
-    failure --> [*]: образ не собирается / не публикуется
+    failure --> [*]: подробности в журнале запуска
 ```
 
 ## Джобы и их смысл
@@ -65,13 +67,12 @@ stateDiagram-v2
 | № | Джоба | Что проверяет | Артефакты | Блокирует образ |
 | :- | :--- | :--- | :--- | :--- |
 | 1 | **Линтер (ruff)** | Стиль, ошибки, импорты (I001), форматирование | — | Да |
-| 2 | **Тесты (Python 3.11)** | 211 автотестов, покрытие ≥ 80% | `test-reports`: `coverage.xml`, `report.xml` (14 дней) | Да |
+| 2 | **Тесты (Python 3.11)** | Автотесты, покрытие ≥ 80% | `test-reports` и `allure-report` (14 дней) | Да |
 | 3 | **Smoke-проверка** | Приложение запускается, `/health` и главная страница отвечают | — | Да |
 | 4 | **Образ** | Сборка, запуск контейнера, уязвимости, публикация | SARIF в Security, теги в Summary | — |
+| 5 | **Отправка результатов** | Передаёт отчёт pytest в Test IT после завершения проверок основной ветки | Прогон в Test IT со ссылкой на GitHub Actions | — |
 
-**Принцип fail-fast.** Джоба «Образ» объявляет `needs: [lint, test, smoke]`. Если любая из трёх
-предыдущих красная, четвёртая даже не запускается (в интерфейсе — `skipped`). Это дешевле, чем
-собирать образ из заведомо непроверенного кода.
+Сборка образа начинается после успешного завершения проверок стиля, автоматических тестов и запуска приложения. Отправка в Test IT выполняется отдельно после завершения тестов, включая запуски с ошибками, если pytest успел записать отчёт. [Настройка отправки](../instructions/test_it.md#настройка-отправки).
 
 ## Теги образа
 
@@ -98,7 +99,7 @@ stateDiagram-v2
 | Джоба «Тесты» | Traceback pytest: имя теста, `assert`, файл и строка |
 | Джоба «Линтер» | Вывод `ruff check` построчно (код правила, путь, строка) |
 | Summary прогона | Теги опубликованного образа |
-| Artifacts | `test-reports` — скачиваемые coverage/junit |
+| Artifacts | `test-reports` содержит результаты и покрытие кода. `allure-report` содержит отчёт для браузера |
 | Security → Code scanning | Находки Trivy (SARIF) |
 
 **Важно:** логи Actions доступны только после входа в GitHub. Без авторизации видно лишь

@@ -3,7 +3,7 @@
 Проект по дисциплине **«Тестирование и верификация программного кода»**.
 Реализация [ТЗ](../docs/development/requirements/ТЗ.md) «Приложение «Помощник судьи»» на **FastAPI + SQLAlchemy** с веб-интерфейсом.
 
-[![CI](../../actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
+[![CI](https://github.com/xNaiRix/judge_helper/actions/workflows/ci.yml/badge.svg)](https://github.com/xNaiRix/judge_helper/actions/workflows/ci.yml)
 
 ## Что реализовано
 
@@ -31,7 +31,7 @@
 * email-отправка **имитируется** таблицей-аутбоксом (в демо-режиме `ECHO_EMAIL_TOKENS=1` токены возвращаются в ответе API; в production выключить — тогда токен только из письма);
 * Google OAuth: реализован feature flag и построение ссылки авторизации; **обмен кода** требует настроенного клиента и секретов на сервере (501);
 * push-доставка — внутренняя таблица уведомлений (FCM/APNs не подключаются в учебном окружении);
-* NFR (производительность p95, SUS, WCAG) измеряются тест-кейсами TestY, но не в этом коде.
+* NFR (производительность p95, SUS, WCAG) измеряются тест-кейсами Test IT, но не в этом коде.
 
 ## Структура
 

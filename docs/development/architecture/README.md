@@ -2,7 +2,7 @@
 
 Комплект диаграмм описывает **фактическую реализацию** учебного проекта «Помощник судьи»
 (репозиторий `xNaiRix/judge_helper`): код приложения в `app/src/judge_helper`, конфигурацию
-Docker/CI и документацию. Внешние инструменты, включая TestY, показаны как готовые программы
+Docker/CI и документацию. Внешние инструменты, включая Test IT, показаны как готовые программы
 («чёрные ящики»): рассматриваются их интерфейсы и роль в процессе, но не внутреннее устройство.
 Все схемы выполнены в **Mermaid** и встроены в Markdown, поэтому отображаются прямо в VS Code
 и в веб-интерфейсе GitHub без внешних инструментов.
@@ -34,17 +34,17 @@ Docker/CI и документацию. Внешние инструменты, в
 | :--- | :--- | :--- |
 | **Судья** | Зарегистрированный пользователь (`users`) | `models.py` → `User` |
 | **Администратор соревнования** | Судья, создавший соревнование (`competitions.admin_id`) | `models.py` → `Competition` |
-| **QA-инженер** | Член команды тестирования, работает в TestY и трекере | `docs/development/instructions/testy_руководство_тестировщика.md` |
+| **QA-инженер** | Член команды тестирования, работает в Test IT и трекере | `docs/development/instructions/test_it.md` |
 | **Веб-интерфейс** | Одностраничная HTML+JS-страница без сборки | `app/src/judge_helper/static/index.html` |
 | **API-приложение** | FastAPI-приложение под uvicorn | `main.py`, `asgi.py` |
 | **Middleware-конвейер** | request_id, rate limiting, RELEASE-логи | `middleware.py` |
 | **Сервисный слой** | Правила доступа, аудит, уведомления, регламентные операции | `services.py` |
 | **Слой безопасности** | PBKDF2-хеши паролей, JWT HS256, отзыв токенов | `security.py`, `deps.py` |
 | **Хранилище SQLite** | Файл БД `judge_helper.db` в volume `/data` | `database.py`, `Dockerfile` |
-| **TestY** | Внешний инструмент управления тестированием (TMS): используется через веб-интерфейс, внутреннее устройство не рассматривается | `docs/development/instructions/testy_руководство_тестировщика.md` |
+| **Test IT** | Внешний инструмент управления тестированием (TMS): используется через веб-интерфейс, внутреннее устройство не рассматривается | `docs/development/instructions/test_it.md` |
 | **GitHub** | Репозиторий, GitHub Actions, Packages (GHCR), Security | `.github/workflows/ci.yml` |
 | **GHCR** | GitHub Container Registry; образ `ghcr.io/xnairix/judge_helper/judge-helper` | `ci.yml`, `docker-compose.deploy.yml` |
-| **YouGile** | Внешний таск-трекер задач команды | `docs/development/instructions/testy_руководство.md` |
+| **YouGile** | Внешний таск-трекер задач команды | `docs/development/instructions/test_it.md` |
 | **Локальный деплой** | Запуск готового образа одной командой | `docker-compose.deploy.yml`, `deploy.cmd` |
 | **HTTPS-шлюз** | Приём защищённых подключений из локальной сети, расшифровка TLS, передача запросов приложению | `Caddyfile`, сервис `gateway` |
 
@@ -84,5 +84,5 @@ Docker/CI и документацию. Внешние инструменты, в
 | Округление half-to-even, `None` вместо нуля | `utils.py` (`round2`, `mean`) |
 | Завершение блокируется при неоценённых участниках | `routers/competitions.py` (`finish_competition`) |
 | Пайплайн: lint → tests (3.11) → smoke → образ → Trivy → GHCR | `.github/workflows/ci.yml` |
-| Порты приложения задаются в `.env` (`APP_PORT`, `APP_HTTPS_PORT`); TestY запускается отдельно и имеет собственный адрес | `docker-compose.deploy.yml`, `docs/development/instructions/доступ_по_локальной_сети_и_https.md` |
+| Порты приложения задаются в `.env` (`APP_PORT`, `APP_HTTPS_PORT`); Test IT открывается по облачному адресу из приглашения | `docker-compose.deploy.yml`, `docs/development/instructions/доступ_по_локальной_сети_и_https.md` |
 | Самоподписанный сертификат: имена, срок, порядок перевыпуска | `Caddyfile`, `deploy.ps1`, `docs/development/instructions/доступ_по_локальной_сети_и_https.md` |

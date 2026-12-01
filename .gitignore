@@ -1,6 +1,4 @@
-testy/
 screenshots/*
-docs/распределение_задач.xlsx
 # Temporary workspace files
 .tmp/
 .env

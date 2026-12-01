@@ -70,10 +70,14 @@ jobs:
       - name: Установка зависимостей
         run: pip install -r requirements-dev.txt
 
+      - name: Установка дополнения Allure для pytest
+        run: pip install allure-pytest==2.16.2
+
       - name: Тесты с покрытием (порог 80%)
         run: >
           pytest --cov=judge_helper --cov-report=xml --cov-report=term-missing
           --cov-fail-under=80 --junitxml=report.xml
+          --alluredir=allure-results --clean-alluredir
 
       - name: Публикация отчётов (coverage + junit)
         uses: actions/upload-artifact@v4
@@ -84,6 +88,62 @@ jobs:
             app/coverage.xml
             app/report.xml
           retention-days: 14
+
+      - name: Генерация отчёта Allure
+        if: ${{ !cancelled() && hashFiles('app/allure-results/*-result.json') != '' }}
+        run: npx --yes --package=allure-commandline@2.35.1 allure generate allure-results --single-file --clean -o allure-report
+
+      - name: Публикация отчёта Allure
+        if: ${{ !cancelled() && hashFiles('app/allure-report/index.html') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: allure-report
+          path: app/allure-report/index.html
+          retention-days: 14
+
+  test-it:
+    name: Отправка результатов в Test IT
+    needs: test
+    if: >-
+      ${{ !cancelled() &&
+          (needs.test.result == 'success' || needs.test.result == 'failure') &&
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+          vars.TMS_URL != '' && vars.TMS_CONFIGURATION_ID != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Скачивание отчёта pytest
+        uses: actions/download-artifact@v4
+        with:
+          name: test-reports
+          path: test-reports
+
+      - name: Установка Python
+        if: ${{ hashFiles('test-reports/report.xml') != '' }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Установка программы отправки результатов
+        if: ${{ hashFiles('test-reports/report.xml') != '' }}
+        run: pip install testit-cli==2.12.0
+
+      - name: Отправка отчёта pytest
+        if: ${{ hashFiles('test-reports/report.xml') != '' }}
+        env:
+          TMS_URL: ${{ vars.TMS_URL }}
+          TMS_TOKEN: ${{ secrets.TMS_TOKEN }}
+          TMS_PROJECT_ID: 01a19ff8-3279-7e7b-a381-7ffd2f4aac0c
+          TMS_CONFIGURATION_ID: ${{ vars.TMS_CONFIGURATION_ID }}
+        run: |
+          if [ -z "$TMS_TOKEN" ]; then
+            echo "::error::Добавьте секрет TMS_TOKEN в настройках GitHub Actions."
+            exit 1
+          fi
+          testit results import \
+            --results test-reports/report.xml \
+            --testrun-name "GitHub Actions #${{ github.run_number }} (попытка ${{ github.run_attempt }})" \
+            --testrunlinks "[{\"url\":\"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID\",\"title\":\"Запуск GitHub Actions\",\"type\":\"Related\"}]"
 
   # ---------------------------------------------------------------------------
   smoke:
