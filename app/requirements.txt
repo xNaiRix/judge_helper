@@ -4,4 +4,4 @@ uvicorn[standard]>=0.30
 sqlalchemy>=2.0
 pyjwt>=2.8
 pillow>=13.0.0
-reportlab>=4.0
+reportlab>=5.1.2
