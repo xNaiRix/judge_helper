@@ -187,4 +187,4 @@ erDiagram
 
 - Переходы `competitions.status` и `invites.status` — [08-state-machines.md](08-state-machines.md).
 - Какие процессы пишут в таблицы — [06-data-flows.md](06-data-flows.md).
-- Проверки прав перед чтением/записью — [03-c4-components.md](03-c4-components.md).
+- Проверки прав перед чтением/записью — [компоненты приложения](c4.md#компоненты).
