@@ -39,8 +39,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # DejaVu нужен для кириллицы в PNG/PDF-отчётах, curl — для HEALTHCHECK.
 # libzstd1 — CVE-2026-124851 (HIGH): исправленная версия подтягивается
 # из репозитория Debian при явной установке пакета.
+# Пакеты OpenSSL обновляются из репозитория Debian для CVE-2026-107494 и CVE-2026-124709.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends fonts-dejavu-core curl libzstd1 \
+    && apt-get install -y --no-install-recommends \
+        fonts-dejavu-core curl libzstd1 libssl3t64 openssl openssl-provider-legacy \
     && rm -rf /var/lib/apt/lists/*
 
 # Обновление служебных пакетов Python в системных пакетах runtime-этапа:

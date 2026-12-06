@@ -248,6 +248,7 @@ jobs:
           echo "Smoke OK: контейнер работает"
 
       - name: "Сканирование образа (Trivy, severity CRITICAL/HIGH)"
+        id: trivy
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ steps.ref.outputs.ref }}
@@ -265,6 +266,31 @@ jobs:
           # публикация образа в GHCR не выполняется (шаг скана — преграда).
           # Загрузка SARIF в Security при этом всё равно происходит (if: always()).
           exit-code: 1
+
+      - name: Вывод причин остановки проверки Trivy
+        if: ${{ failure() && steps.trivy.outcome == 'failure' }}
+        shell: python
+        run: |
+          import json
+          from pathlib import Path
+
+          report = Path('trivy-results.sarif')
+          if not report.is_file():
+              print('Trivy завершился до записи отчёта. Подробности в журнале сканирования.')
+              raise SystemExit(0)
+
+          for run in json.loads(report.read_text(encoding='utf-8'))['runs']:
+              for result in run.get('results') or []:
+                  finding = {'rule': result['ruleId']}
+                  message = result['message']['text']
+                  if message.startswith('Package: '):
+                      finding['details'] = message.splitlines()[:5]
+                  else:
+                      # Сообщение о секрете может содержать найденное значение.
+                      location = result['locations'][0]['physicalLocation']
+                      finding['file'] = location['artifactLocation']['uri']
+                      finding['line'] = location['region']['startLine']
+                  print(json.dumps(finding, ensure_ascii=False))
 
       - name: Загрузка результатов скана в Security
         uses: github/codeql-action/upload-sarif@v3
