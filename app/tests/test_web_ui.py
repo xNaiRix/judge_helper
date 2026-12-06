@@ -22,7 +22,8 @@ class TestWebUI:
             assert marker in r.text, f"Не найден элемент интерфейса: {marker}"
 
     def test_index_contains_auth_logic(self, client):
-        r = client.get("/")
+        assert "/app.js" in client.get("/").text
+        r = client.get("/app.js")
         # Веб-интерфейс работает с тем же API и JWT-заголовком Authorization
         assert "/auth/register" in r.text
         assert "/auth/login" in r.text

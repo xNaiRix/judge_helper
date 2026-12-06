@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import json
 from datetime import timedelta
+from uuid import uuid4
 
 from fastapi import HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .database import lock_for_write
 from .models import (
+    ActionReceipt,
     AuditLog,
+    AuthToken,
     Competition,
     CompetitionStatus,
     EmailOutbox,
@@ -18,6 +22,9 @@ from .models import (
     Judge,
     Notification,
     Participant,
+    PushDelivery,
+    PushSubscription,
+    RevokedToken,
     Score,
     User,
     utcnow,
@@ -173,11 +180,15 @@ def send_email(db: Session, to_email: str, subject: str, body: str) -> None:
     db.add(EmailOutbox(to_email=to_email, subject=subject, body=body))
 
 
-def notify_user(db: Session, user: User, kind: str, text: str) -> None:
+def notify_user(db: Session, user: User, kind: str, text: str, *, email_copy: bool = True) -> None:
     """Уведомление пользователю + email-дубликат, если включён в настройках (ТЗ)."""
+    db.add(Notification(user_id=user.id, kind=kind, text=text))
     if user.notifications_enabled:
-        db.add(Notification(user_id=user.id, kind=kind, text=text))
-    if user.email_notifications_enabled:
+        for subscription_id in db.scalars(
+            select(PushSubscription.id).where(PushSubscription.user_id == user.id)
+        ):
+            db.add(PushDelivery(subscription_id=subscription_id))
+    if user.email_notifications_enabled and email_copy:
         send_email(db, user.email, "Помощник судьи: уведомление", text)
 
 
@@ -206,13 +217,8 @@ def comp_judge_users(db: Session, competition_id: int) -> list[User]:
 
 
 def sweep_expired(db: Session) -> dict:
-    """Регламентные операции (вызываются лениво):
-
-    * автоудаление соревнований через год после завершения (soft-delete,
-      без уведомлений — ТЗ различает ручное и автоматическое удаление);
-    * очистка аудит-лога старше 6 месяцев;
-    * очистка использованных/истёкших одноразовых токенов.
-    """
+    """Удалить истёкшие записи в одной регламентной транзакции."""
+    lock_for_write(db)
     now = utcnow()
     horizon = now - timedelta(days=settings.COMPETITION_AUTODELETE_DAYS)
     autodeleted = 0
@@ -220,11 +226,12 @@ def sweep_expired(db: Session) -> dict:
         select(Competition).where(
             Competition.deleted.is_(False),
             Competition.finished_at.is_not(None),
-            Competition.finished_at < horizon,
+            Competition.finished_at <= horizon,
         )
     ).scalars():
         comp.deleted = True
         comp.deleted_at = now
+        audit(db, None, None, "system", "auto_delete", "competition", comp.id)
         for invite in db.execute(
             select(Invite).where(Invite.competition_id == comp.id, Invite.status == "pending")
         ).scalars():
@@ -238,7 +245,32 @@ def sweep_expired(db: Session) -> dict:
         synchronize_session=False
     )
 
-    from .models import AuthToken
+    db.query(Invite).filter(Invite.status == "pending", Invite.expires_at <= now).update(
+        {Invite.status: "expired"}, synchronize_session=False
+    )
+    db.query(RevokedToken).filter(RevokedToken.expires_at <= now).delete()
+    for user in db.scalars(
+        select(User).where(
+            User.email_confirmed.is_(False), User.created_at <= now - timedelta(days=3)
+        )
+    ):
+        db.query(AuthToken).filter(AuthToken.user_id == user.id).delete()
+        db.query(Notification).filter(Notification.user_id == user.id).delete()
+        db.delete(user)
+    db.query(ActionReceipt).filter(ActionReceipt.created_at <= now - timedelta(days=30)).delete()
+    try:
+        old = now.replace(year=now.year - 3)
+    except ValueError:
+        old = now.replace(year=now.year - 3, day=28)
+    for user in db.scalars(
+        select(User).where(
+            User.email_confirmed.is_(True),
+            User.created_at <= old,
+            (User.last_active_at.is_(None) | (User.last_active_at <= old)),
+            User.email.not_like("%@deleted.invalid"),
+        )
+    ):
+        anonymize_user(db, user)
 
     purged_tokens = (
         db.query(AuthToken)
@@ -246,10 +278,29 @@ def sweep_expired(db: Session) -> dict:
         .delete(synchronize_session=False)
     )
 
-    if autodeleted or purged_audit or purged_tokens:
-        db.commit()
+    db.commit()
     return {
         "auto_deleted_competitions": autodeleted,
         "purged_audit_rows": purged_audit,
         "purged_tokens": purged_tokens,
     }
+
+
+def anonymize_user(db: Session, user: User) -> None:
+    address = user.email
+    user.email = f"{uuid4().hex}@deleted.invalid"
+    user.full_name = "Удалённая учётная запись"
+    user.password_hash = ""
+    user.token_version += 1
+    user.notifications_enabled = False
+    user.email_notifications_enabled = False
+    db.query(AuthToken).filter(AuthToken.user_id == user.id).delete()
+    db.query(Notification).filter(Notification.user_id == user.id).delete()
+    db.query(PushSubscription).filter(PushSubscription.user_id == user.id).delete()
+    db.query(Invite).filter(Invite.email == address).update(
+        {Invite.email: user.email, Invite.status: "expired"}, synchronize_session=False
+    )
+    db.query(EmailOutbox).filter(EmailOutbox.to_email == address).update(
+        {EmailOutbox.to_email: user.email, EmailOutbox.status: "failed", EmailOutbox.body: ""},
+        synchronize_session=False,
+    )

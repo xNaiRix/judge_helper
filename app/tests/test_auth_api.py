@@ -1,5 +1,4 @@
-"""API-тесты авторизации: регистрация, подтверждение email, JWT, сброс пароля,
-Google OAuth feature flag, ограничение попыток входа (AUTH-* кейсы)."""
+"""API-тесты учётных записей, подтверждения почты, сеансов и ограничений входа."""
 
 from __future__ import annotations
 
@@ -248,32 +247,6 @@ class TestPasswordReset:
         r = client.post("/auth/forgot-password", json={"email": "ghost@example.com"})
         assert r.status_code == 200
         assert r.json()["reset_token"] is None
-
-
-class TestGoogleOAuthFeatureFlag:
-    def test_disabled_returns_404(self, client, monkeypatch):
-        from judge_helper.settings import settings as app_settings
-
-        monkeypatch.setattr(app_settings, "GOOGLE_OAUTH_ENABLED", False)
-        assert client.get("/auth/google/url").status_code == 404
-        assert client.post("/auth/google/callback").status_code == 404
-
-    def test_enabled_without_client_id_501(self, client, monkeypatch):
-        from judge_helper.settings import settings as app_settings
-
-        monkeypatch.setattr(app_settings, "GOOGLE_OAUTH_ENABLED", True)
-        monkeypatch.setattr(app_settings, "GOOGLE_CLIENT_ID", "")
-        assert client.get("/auth/google/url").status_code == 501
-
-    def test_enabled_returns_url(self, client, monkeypatch):
-        from judge_helper.settings import settings as app_settings
-
-        monkeypatch.setattr(app_settings, "GOOGLE_OAUTH_ENABLED", True)
-        monkeypatch.setattr(app_settings, "GOOGLE_CLIENT_ID", "test-client-id")
-        r = client.get("/auth/google/url")
-        assert r.status_code == 200
-        assert "accounts.google.com" in r.json()["url"]
-        assert "test-client-id" in r.json()["url"]
 
 
 class TestHealth:

@@ -35,6 +35,16 @@ def make_session_factory(engine):
     return sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 
+def lock_for_write(db) -> None:
+    """Получить право записи до проверки бизнес-правил и чтения изменяемых строк."""
+    connection = db.connection()
+    if connection.dialect.name == "sqlite":
+        driver = connection.connection.driver_connection
+        if not driver.in_transaction:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            db.expire_all()
+
+
 # Недостающие колонки в базах, созданных ранними версиями приложения.
 # CREATE TABLE их не добавляет — поэтому патчим через ALTER TABLE.
 _MIGRATION_COLUMNS = {
@@ -43,13 +53,25 @@ _MIGRATION_COLUMNS = {
         ("token_version", "INTEGER NOT NULL DEFAULT 0"),
         ("notifications_enabled", "BOOLEAN NOT NULL DEFAULT 1"),
         ("email_notifications_enabled", "BOOLEAN NOT NULL DEFAULT 0"),
+        ("confirmation_attempts", "INTEGER NOT NULL DEFAULT 0"),
+        ("last_active_at", "DATETIME"),
     ],
     "competitions": [
         ("finished_at", "DATETIME"),
+        ("date_periods", "JSON"),
+        ("criteria", "JSON"),
     ],
     "scores": [
         ("client_time", "DATETIME"),
         ("server_received_at", "DATETIME"),
+        ("criterion_values", "JSON"),
+    ],
+    "invites": [("link_token", "VARCHAR(128)"), ("decline_token", "VARCHAR(128)")],
+    "email_outbox": [
+        ("status", "VARCHAR(16) NOT NULL DEFAULT 'legacy'"),
+        ("attempts", "INTEGER NOT NULL DEFAULT 0"),
+        ("next_attempt_at", "DATETIME"),
+        ("protocol_job_id", "INTEGER REFERENCES protocol_jobs(id)"),
     ],
 }
 
@@ -71,7 +93,9 @@ def _rebuild_users_without_legacy_token(conn) -> None:
             token_version INTEGER DEFAULT 0,
             notifications_enabled BOOLEAN DEFAULT 1,
             email_notifications_enabled BOOLEAN DEFAULT 0,
-            created_at DATETIME
+            created_at DATETIME,
+            confirmation_attempts INTEGER NOT NULL DEFAULT 0,
+            last_active_at DATETIME
         )
     """)
     )

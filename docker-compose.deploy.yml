@@ -47,6 +47,14 @@ services:
       ECHO_EMAIL_TOKENS: ${ECHO_EMAIL_TOKENS:-0}
       RATE_LIMIT_PER_MIN: ${RATE_LIMIT_PER_MIN:-100}
       DATABASE_URL: sqlite:////data/judge_helper.db
+      APP_ENV: ${APP_ENV:-development}
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-https://localhost:8443}
+      SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      OPS_EMAIL: ${OPS_EMAIL:-}
+      APP_LOG_DIR: /data/logs
     volumes:
       # База живёт в volume — данные переживают пересоздание контейнера.
       - judge_data:/data
@@ -73,6 +81,45 @@ services:
       - app
     restart: unless-stopped
 
+  monitor:
+    image: ${JUDGE_IMAGE:?Задайте JUDGE_IMAGE в файле .env}
+    command: ["python", "-m", "judge_helper.health_watch"]
+    environment:
+      WATCH_HEALTH_URL: http://app:8000/health
+      OPS_EMAIL: ${OPS_EMAIL:-}
+      SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+    depends_on:
+      - app
+    restart: unless-stopped
+
+  backup:
+    image: ${JUDGE_IMAGE:?Задайте JUDGE_IMAGE в файле .env}
+    command: ["python", "-m", "judge_helper.backup_worker"]
+    profiles: ["backup"]
+    user: "0:0"
+    environment:
+      BACKUP_DIR: /backups
+      BACKUP_KEY: ${BACKUP_KEY:-}
+      OPS_EMAIL: ${OPS_EMAIL:-}
+      SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+    volumes:
+      - judge_data:/data:ro
+      - certs:/certs:ro
+      - backups:/backups
+    tmpfs:
+      - /scratch:mode=0700
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+
 volumes:
   judge_data:
   certs:
+  backups:

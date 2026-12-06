@@ -26,10 +26,10 @@ sequenceDiagram
     UI->>MW: POST /auth/register
     MW->>MW: request_id, проверка rate limit
     MW->>R: запрос
-    R->>SEC: hash_password (PBKDF2, соль)
+    R->>SEC: hash_password (bcrypt)
     R->>DB: INSERT users (email_confirmed = false)
     R->>DB: INSERT auth_tokens (type=confirm, срок 24 ч)
-    R->>SVC: send_email → INSERT email_outbox (имитация письма)
+    R->>SVC: send_email → поместить письмо в очередь SMTP
     R-->>UI: 201 + токен подтверждения (демо-режим ECHO_EMAIL_TOKENS=1)
     UI-->>J: «Подтвердите email»
 
@@ -147,52 +147,7 @@ sequenceDiagram
 
 ---
 
-## Сценарий 4. Офлайн-синхронизация оценок (LWW)
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor J as Судья
-    participant UI as Веб-интерфейс
-    participant API as Роутер scores
-    participant SVC as Сервисный слой
-    participant DB as Хранилище SQLite
-
-    Note over J,UI: Сеть пропала — оценки копятся<br/>в локальной очереди с client_time
-    J->>UI: оценки за период офлайн
-    UI->>API: POST /competitions/{id}/scores/sync (items[])
-    API->>SVC: require_member + require_status(started)
-
-    loop по каждому элементу очереди
-        API->>DB: SELECT scores (judge_id, participant_id)
-        alt оценки ещё нет
-            API->>DB: INSERT scores
-            API->>SVC: audit (create)
-            API-->>API: applied = true, reason = applied
-        else входящее client_time >= сохранённого
-            API->>DB: UPDATE scores (значения, client_time, server_received_at)
-            API->>SVC: notify_user («оценка обновлена с другого устройства»)
-            API->>SVC: audit (update)
-            API-->>API: applied = true, reason = applied
-        else входящее client_time старее
-            API->>SVC: audit (conflict, conflict_overwritten = true)
-            API-->>API: applied = false, reason = older
-        end
-    end
-
-    API->>DB: COMMIT одной транзакцией
-    API-->>UI: SyncOut { applied, skipped, results[] }
-    UI-->>J: «синхронизировано N, пропущено M»
-```
-
-**Правило LWW:** побеждает запись с более поздним клиентским временем; при равенстве —
-позже принятая сервером. Проигравшая запись не теряется: она сохраняется в аудит-логе
-с пометкой конфликта. Дублей не возникает из-за уникального ограничения
-`(competition_id, judge_id, participant_id)`.
-
----
-
-## Сценарий 5. Результаты и отчёты после завершения
+## Сценарий 4. Результаты и отчёты после завершения
 
 ```mermaid
 sequenceDiagram
@@ -236,7 +191,7 @@ sequenceDiagram
 
 ---
 
-## Сценарий 6. Изменение кода → CI → образ → локальный запуск
+## Сценарий 5. Изменение кода → CI → образ → локальный запуск
 
 ```mermaid
 sequenceDiagram

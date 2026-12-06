@@ -1,8 +1,5 @@
 """Конфигурация приложения (env-переменные, безопасные значения по умолчанию).
 
-Изменение Google OAuth и других флагов выполняется конфигурацией (env),
-без релиза приложения — как требует ТЗ.
-
 Правила безопасности:
 
 * ``APP_SECRET_KEY`` не имеет литерального значения по умолчанию.
@@ -48,10 +45,12 @@ class Settings:
         )  # 8 часов
         self.REFRESH_TOKEN_TTL_DAYS: int = int(os.environ.get("REFRESH_TOKEN_TTL_DAYS", "30"))
 
-        # --- Feature flag: Google OAuth ---
-        self.GOOGLE_OAUTH_ENABLED: bool = _flag("GOOGLE_OAUTH_ENABLED")
-        self.GOOGLE_CLIENT_ID: str = os.environ.get("GOOGLE_CLIENT_ID", "")
-        self.GOOGLE_REDIRECT_URI: str = os.environ.get("GOOGLE_REDIRECT_URI", "")
+        self.SMTP_HOST = os.environ.get("SMTP_HOST", "smtp.gmail.com")
+        self.SMTP_PORT = int(os.environ.get("SMTP_PORT", "587"))
+        self.SMTP_USERNAME = os.environ.get("SMTP_USERNAME", "").strip()
+        self.SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
+        self.APP_PUBLIC_URL = os.environ.get("APP_PUBLIC_URL", "http://127.0.0.1:8000").rstrip("/")
+        self.SMTP_ENABLED = bool(self.SMTP_USERNAME and self.SMTP_PASSWORD)
 
         # --- Демо-режим: эхо токенов из «писем» (по умолчанию ВЫКЛЮЧЕН) ---
         self.ECHO_EMAIL_TOKENS: bool = _flag("ECHO_EMAIL_TOKENS", default="0")
@@ -73,7 +72,7 @@ class Settings:
         self.COMPETITION_AUTODELETE_DAYS: int = 365  # автоудаление через год после завершения
 
         # --- Логи ---
-        self.DEBUG: bool = _flag("APP_DEBUG")
+        self.DEBUG: bool = self.APP_ENV != "production" and _flag("APP_DEBUG")
 
     def _resolve_secret_key(self) -> str:
         """Возвращает секрет подписи JWT или завершает запуск (fail-fast)."""

@@ -4,13 +4,19 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+import hashlib
+import re
+from datetime import datetime, timedelta
+from urllib.parse import urlencode
+from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..database import lock_for_write
 from ..deps import get_current_user, get_db
+from ..idempotency import Action
 from ..models import (
     Competition,
     CompetitionStatus,
@@ -25,11 +31,17 @@ from ..schemas import (
     CompetitionDetailOut,
     CompetitionIn,
     CompetitionOut,
+    ConfirmEmailIn,
+    CriteriaUpdateIn,
+    CriterionOut,
+    DatePeriod,
     FinishOut,
     InviteIn,
     InviteOut,
     JudgeBrief,
 )
+from ..scoring import competition_criteria
+from ..security import random_token
 from ..services import (
     audit,
     comp_judge_users,
@@ -41,11 +53,31 @@ from ..services import (
     require_admin,
     require_member,
     require_status,
-    sweep_expired,
+    send_email,
 )
 from ..settings import settings
 
 router = APIRouter(prefix="/competitions", tags=["Соревнования"])
+
+
+def _date_periods(data: CompetitionIn) -> list[DatePeriod]:
+    if data.date_periods is not None:
+        return data.date_periods
+    periods = []
+    try:
+        for segment in (data.dates or "").split(","):
+            dates = re.split(r"\s*[-–—]\s*", segment.strip())
+            if len(dates) not in (1, 2) or not all(
+                re.fullmatch(r"\d{2}\.\d{2}\.\d{4}", date) for date in dates
+            ):
+                raise ValueError
+            values = [datetime.strptime(date, "%d.%m.%Y").date() for date in dates]
+            periods.append(
+                DatePeriod(start=values[0], end=values[1] if len(values) == 2 else None)
+            )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Некорректные даты соревнования") from exc
+    return periods
 
 
 def _brief(comp: Competition, user_id: int) -> CompetitionOut:
@@ -56,6 +88,9 @@ def _brief(comp: Competition, user_id: int) -> CompetitionOut:
         dates=comp.dates,
         status=comp.status,
         is_admin=comp.admin_id == user_id,
+        admin_id=comp.admin_id,
+        date_periods=comp.date_periods,
+        criteria=competition_criteria(comp),
     )
 
 
@@ -66,10 +101,22 @@ def create_competition(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    lock_for_write(db)
+    action = Action(db, request, user.id, data.model_dump(mode="json"))
+    if (previous := action.previous()) is not None:
+        return previous
+    periods = _date_periods(data)
+    dates = ", ".join(
+        period.start.strftime("%d.%m.%Y")
+        + (" — " + period.end.strftime("%d.%m.%Y") if period.end is not None else "")
+        for period in periods
+    )
     comp = Competition(
         name=data.name.strip(),
         place=data.place.strip(),
-        dates=data.dates.strip(),
+        dates=dates,
+        date_periods=[period.model_dump(mode="json") for period in periods],
+        criteria=[{"id": "score", "name": "Балл"}],
         admin_id=user.id,
     )
     db.add(comp)
@@ -86,9 +133,49 @@ def create_competition(
         comp.id,
         new_value={"name": comp.name, "dates": comp.dates, "place": comp.place},
     )
+    result = action.store(_brief(comp, user.id).model_dump(mode="json"))
     db.commit()
-    db.refresh(comp)
-    return _brief(comp, user.id)
+    return result
+
+
+@router.put("/{competition_id}/criteria", response_model=list[CriterionOut])
+def update_criteria(
+    competition_id: int,
+    data: CriteriaUpdateIn,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    lock_for_write(db)
+    comp = require_member(db, competition_id, user)
+    require_admin(comp, user)
+    require_status(comp, CompetitionStatus.planned)
+    previous = competition_criteria(comp)
+    known = {criterion["id"] for criterion in previous}
+    names = {criterion.name.casefold() for criterion in data.criteria}
+    ids = [criterion.id for criterion in data.criteria if criterion.id is not None]
+    if len(names) != len(data.criteria):
+        raise HTTPException(status_code=422, detail="Названия критериев должны быть уникальными")
+    if len(set(ids)) != len(ids) or not set(ids) <= known:
+        raise HTTPException(status_code=422, detail="Некорректный идентификатор критерия")
+    criteria = [
+        {"id": criterion.id or uuid4().hex, "name": criterion.name} for criterion in data.criteria
+    ]
+    if criteria != previous:
+        comp.criteria = criteria
+        audit(
+            db,
+            request,
+            user,
+            "admin",
+            "update",
+            "criteria",
+            comp.id,
+            old_value={"criteria": previous},
+            new_value={"criteria": criteria},
+        )
+    db.commit()
+    return criteria
 
 
 @router.get("", response_model=list[CompetitionOut], summary="Список моих соревнований")
@@ -96,8 +183,6 @@ def list_competitions(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    # Ленивая регламентная операция: автоудаление завершённых более года назад (ТЗ)
-    sweep_expired(db)
     comps = db.execute(
         select(Competition)
         .join(Judge, Judge.competition_id == Competition.id)
@@ -132,6 +217,10 @@ def delete_competition(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    lock_for_write(db)
+    action = Action(db, request, user.id)
+    if action.previous() is not None:
+        return
     comp = require_member(db, competition_id, user)
     require_admin(comp, user)
     # Удаление разрешено до начала и после завершения; во время — запрещено (ТЗ)
@@ -156,6 +245,7 @@ def delete_competition(
         comp.id,
         old_value={"name": comp.name, "status": comp.status},
     )
+    action.store({})
     db.commit()
 
 
@@ -170,10 +260,21 @@ def start_competition(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    lock_for_write(db)
+    action = Action(db, request, user.id)
+    if (previous := action.previous()) is not None:
+        return previous
     comp = require_member(db, competition_id, user)
     require_admin(comp, user)
     if comp.status != CompetitionStatus.planned.value:
         raise HTTPException(status_code=409, detail="Соревнование уже начато или завершено")
+    if not competition_criteria(comp):
+        raise HTTPException(status_code=409, detail="Добавьте хотя бы один критерий")
+    if (
+        db.scalar(select(Participant.id).where(Participant.competition_id == comp.id).limit(1))
+        is None
+    ):
+        raise HTTPException(status_code=409, detail="Добавьте хотя бы одного участника")
     comp.status = CompetitionStatus.started.value
     # После старта все необработанные приглашения истекают (ТЗ)
     for invite in db.execute(
@@ -192,24 +293,12 @@ def start_competition(
         old_value={"status": "planned"},
         new_value={"status": "started"},
     )
+    result = action.store(_brief(comp, user.id).model_dump(mode="json"))
     db.commit()
-    db.refresh(comp)
-    return _brief(comp, user.id)
+    return result
 
 
-@router.post(
-    "/{competition_id}/finish", response_model=FinishOut, summary="Завершить соревнование"
-)
-def finish_competition(
-    competition_id: int,
-    request: Request,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    comp = require_member(db, competition_id, user)
-    require_admin(comp, user)
-    require_status(comp, CompetitionStatus.started)
-
+def _finish_details(db: Session, comp: Competition) -> FinishOut:
     participants = list(
         db.execute(
             select(Participant)
@@ -224,16 +313,6 @@ def finish_competition(
         )
     }
     unmarked = [fio_display(p) for p in participants if p.id not in scored_ids]
-    if unmarked:
-        # Завершение блокируется, пока есть участники без оценок (ТЗ)
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "message": "Завершение невозможно: есть участники без оценок",
-                "participants": unmarked,
-            },
-        )
-
     # Предупреждение (не блокирующее): судьи, не оценившие части участников
     warnings: list[str] = []
     for judge in comp_judge_users(db, comp.id):
@@ -248,6 +327,46 @@ def finish_competition(
         missed = [fio_display(p) for p in participants if p.id not in judged]
         if missed:
             warnings.append(f"Судья {judge.full_name} не оценил участников: {', '.join(missed)}")
+    return FinishOut(status=comp.status, unmarked_participants=unmarked, warnings=warnings)
+
+
+@router.get("/{competition_id}/finish-preview", response_model=FinishOut)
+def finish_preview(
+    competition_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    comp = require_member(db, competition_id, user)
+    require_admin(comp, user)
+    require_status(comp, CompetitionStatus.started)
+    return _finish_details(db, comp)
+
+
+@router.post(
+    "/{competition_id}/finish", response_model=FinishOut, summary="Завершить соревнование"
+)
+def finish_competition(
+    competition_id: int,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    lock_for_write(db)
+    action = Action(db, request, user.id)
+    if (previous := action.previous()) is not None:
+        return previous
+    comp = require_member(db, competition_id, user)
+    require_admin(comp, user)
+    require_status(comp, CompetitionStatus.started)
+    details = _finish_details(db, comp)
+    if details.unmarked_participants:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "Завершение невозможно: есть участники без оценок",
+                "participants": details.unmarked_participants,
+            },
+        )
 
     comp.status = CompetitionStatus.finished.value
     comp.finished_at = utcnow()
@@ -263,8 +382,13 @@ def finish_competition(
         old_value={"status": "started"},
         new_value={"status": "finished"},
     )
+    result = action.store(
+        FinishOut(
+            status=comp.status, unmarked_participants=[], warnings=details.warnings
+        ).model_dump()
+    )
     db.commit()
-    return FinishOut(status=comp.status, unmarked_participants=[], warnings=warnings)
+    return result
 
 
 @router.get("/{competition_id}/judges", response_model=list[JudgeBrief], summary="Список судей")
@@ -292,6 +416,7 @@ def remove_judge(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    lock_for_write(db)
     comp = require_member(db, competition_id, user)
     require_admin(comp, user)
     require_status(comp, CompetitionStatus.planned)
@@ -345,6 +470,10 @@ def create_invite(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    lock_for_write(db)
+    action = Action(db, request, user.id, data.model_dump())
+    if (previous := action.previous()) is not None:
+        return previous
     comp = require_member(db, competition_id, user)
     require_admin(comp, user)
     # Отправка приглашений разрешена только до начала соревнования (ТЗ)
@@ -366,6 +495,9 @@ def create_invite(
             Invite.status == "pending",
         )
     ).scalar_one_or_none()
+    if pending is not None and pending.expires_at <= utcnow():
+        pending.status = "expired"
+        pending = None
     if pending is not None:
         raise HTTPException(
             status_code=409,
@@ -373,17 +505,32 @@ def create_invite(
             "(дождитесь ответа или истечения срока)",
         )
 
+    link, decline_link = random_token(), random_token()
     invite = Invite(
         competition_id=comp.id,
         email=data.email,
         expires_at=utcnow() + timedelta(days=settings.INVITE_TTL_DAYS),
+        link_token=_link_digest(link),
+        decline_token=_link_digest(decline_link),
     )
     db.add(invite)
     db.flush()
+    site = settings.APP_PUBLIC_URL + "/#"
+    letter = (
+        f"Судья {user.full_name} ({user.email}) приглашает вас в соревнование "
+        f"«{comp.name}» (№{comp.id}). Даты: {comp.dates}. Место: {comp.place}.\n"
+        f"Открыть приглашение: {site}{urlencode({'invitation': link})}\n"
+        f"Отказаться: {site}{urlencode({'decline_invitation': decline_link})}"
+    )
+    send_email(db, data.email, "Приглашение в соревнование", letter)
     # Уведомление о приглашении, если аккаунт уже существует (ТЗ)
     if invitee is not None:
         notify_user(
-            db, invitee, "invited", f"Вас пригласили в соревнование «{comp.name}» ({comp.dates})"
+            db,
+            invitee,
+            "invited",
+            f"Вас пригласили в соревнование «{comp.name}» ({comp.dates})",
+            email_copy=False,
         )
     audit(
         db,
@@ -395,9 +542,9 @@ def create_invite(
         invite.id,
         new_value={"email": data.email, "competition_id": comp.id},
     )
+    result = action.store(InviteOut.model_validate(invite).model_dump(mode="json"))
     db.commit()
-    db.refresh(invite)
-    return InviteOut.model_validate(invite)
+    return result
 
 
 @router.get(
@@ -413,7 +560,13 @@ def list_invites(
     comp = require_member(db, competition_id, user)
     require_admin(comp, user)
     invites = db.execute(
-        select(Invite).where(Invite.competition_id == comp.id).order_by(Invite.id)
+        select(Invite)
+        .where(
+            Invite.competition_id == comp.id,
+            Invite.status == "pending",
+            Invite.expires_at > utcnow(),
+        )
+        .order_by(Invite.id)
     ).scalars()
     return [InviteOut.model_validate(i) for i in invites]
 
@@ -425,8 +578,8 @@ def _get_invite(db: Session, competition_id: int, invite_id: int) -> Invite:
     return invite
 
 
-def _check_invite_usable(invite: Invite, comp: Competition, db: Session) -> None:
-    if invite.status == "expired":
+def _check_invite_usable(invite: Invite, comp: Competition) -> None:
+    if invite.status in ("expired", "revoked") or comp.deleted:
         # Истёкшее (в т.ч. аннулированное стартом соревнования) принимать нельзя (ТЗ)
         raise HTTPException(
             status_code=410,
@@ -434,14 +587,10 @@ def _check_invite_usable(invite: Invite, comp: Competition, db: Session) -> None
         )
     if invite.status != "pending":
         raise HTTPException(status_code=409, detail="Приглашение уже обработано")
-    if invite.expires_at < utcnow():
-        invite.status = "expired"
-        db.commit()
+    if invite.expires_at <= utcnow():
         raise HTTPException(status_code=410, detail="Срок действия приглашения истёк")
     if comp.status != CompetitionStatus.planned.value:
         # После начала соревнования приглашения недоступны (ТЗ)
-        invite.status = "expired"
-        db.commit()
         raise HTTPException(
             status_code=410,
             detail="Соревнование уже началось — приглашение истекло",
@@ -460,6 +609,7 @@ def accept_invite(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    lock_for_write(db)
     comp = get_competition(db, competition_id)
     invite = _get_invite(db, competition_id, invite_id)
     if invite.email != user.email:
@@ -467,7 +617,7 @@ def accept_invite(
             status_code=403,
             detail="Приглашение предназначено другому пользователю",
         )
-    _check_invite_usable(invite, comp, db)
+    _check_invite_usable(invite, comp)
 
     invite.status = "accepted"
     already = db.execute(
@@ -511,6 +661,7 @@ def decline_invite(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    lock_for_write(db)
     comp = get_competition(db, competition_id)
     invite = _get_invite(db, competition_id, invite_id)
     if invite.email != user.email:
@@ -518,7 +669,7 @@ def decline_invite(
             status_code=403,
             detail="Приглашение предназначено другому пользователю",
         )
-    _check_invite_usable(invite, comp, db)
+    _check_invite_usable(invite, comp)
 
     invite.status = "declined"
     admin = db.get(User, comp.admin_id)
@@ -542,3 +693,93 @@ def decline_invite(
     db.commit()
     db.refresh(invite)
     return InviteOut.model_validate(invite)
+
+
+def _link_digest(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+@router.post("/invitation-links/check", summary="Проверить ссылку приглашения")
+def invitation_link(data: ConfirmEmailIn, decline: bool = False, db: Session = Depends(get_db)):
+    field = Invite.decline_token if decline else Invite.link_token
+    invite = db.scalar(select(Invite).where(field == _link_digest(data.token)))
+    if invite is None:
+        raise HTTPException(status_code=404, detail="Приглашение не найдено")
+    comp = db.get(Competition, invite.competition_id)
+    if comp is None:
+        raise HTTPException(status_code=404, detail="Приглашение не найдено")
+    _check_invite_usable(invite, comp)
+    registered = db.scalar(select(User.id).where(User.email == invite.email)) is not None
+    return {"email": invite.email, "registered": registered}
+
+
+@router.post("/invitation-links/decline", status_code=204)
+def decline_by_link(data: ConfirmEmailIn, request: Request, db: Session = Depends(get_db)):
+    lock_for_write(db)
+    invite = db.scalar(select(Invite).where(Invite.decline_token == _link_digest(data.token)))
+    if invite is None:
+        raise HTTPException(status_code=404, detail="Приглашение не найдено")
+    comp = db.get(Competition, invite.competition_id)
+    if comp is None:
+        raise HTTPException(status_code=404, detail="Приглашение не найдено")
+    _check_invite_usable(invite, comp)
+    invite.status = "declined"
+    admin = db.get(User, comp.admin_id)
+    if admin is not None:
+        notify_user(db, admin, "invite_status", f"Приглашение в «{comp.name}» отклонено адресатом")
+    audit(db, request, None, "guest", "decline", "invite", invite.id)
+    db.commit()
+
+
+@router.delete("/{competition_id}/invites/{invite_id}", status_code=204)
+def revoke_invite(
+    competition_id: int,
+    invite_id: int,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    lock_for_write(db)
+    comp = require_member(db, competition_id, user)
+    require_admin(comp, user)
+    invite = _get_invite(db, competition_id, invite_id)
+    if invite.status == "revoked":
+        return
+    _check_invite_usable(invite, comp)
+    invite.status = "revoked"
+    audit(db, request, user, "admin", "revoke", "invite", invite.id)
+    db.commit()
+
+
+@router.get("/{competition_id}/judge-search", response_model=list[JudgeBrief])
+def judge_search(
+    competition_id: int,
+    q: str = Query(min_length=2, max_length=100),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    comp = require_member(db, competition_id, user)
+    require_admin(comp, user)
+    require_status(comp, CompetitionStatus.planned)
+    term = " ".join(q.casefold().split())
+    candidates = db.scalars(
+        select(User)
+        .where(
+            User.email_confirmed.is_(True),
+            User.id.not_in(select(Judge.user_id).where(Judge.competition_id == comp.id)),
+        )
+        .order_by(User.full_name)
+    )
+    matches = []
+    for candidate in candidates:
+        if term and term in " ".join(candidate.full_name.casefold().split()):
+            matches.append(
+                JudgeBrief(
+                    id=candidate.id,
+                    full_name=candidate.full_name,
+                    email=candidate.email,
+                )
+            )
+            if len(matches) == 20:
+                break
+    return matches

@@ -8,6 +8,7 @@ from datetime import timedelta
 from sqlalchemy import select
 
 from judge_helper.models import AuditLog, utcnow
+from judge_helper.services import sweep_expired
 from tests.conftest import add_participant, auth
 
 
@@ -109,8 +110,8 @@ class TestAuditRetention:
         db.commit()
         db.close()
 
-        # sweep вызывается лениво при запросе списка соревнований
-        client.get("/competitions", headers=auth(users["admin"]["token"]))
+        with client.app.state.session_factory() as db:
+            sweep_expired(db)
 
         remaining = _entries(client, entity_type="participant", action="create")
         # Старая запись удалена (хранение — 6 месяцев), новая осталась

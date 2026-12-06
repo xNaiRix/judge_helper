@@ -1,0 +1,21 @@
+# Накладывается на docker-compose.deploy.yml при запуске на сервере.
+# JUDGE_STORAGE_ROOT должен указывать на смонтированный том AES-256.
+volumes:
+  judge_data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${JUDGE_STORAGE_ROOT:?Укажите путь к зашифрованному тому}/data
+  certs:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${JUDGE_STORAGE_ROOT:?Укажите путь к зашифрованному тому}/certs
+  backups:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${JUDGE_STORAGE_ROOT:?Укажите путь к зашифрованному тому}/backups

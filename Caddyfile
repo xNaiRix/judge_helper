@@ -20,7 +20,9 @@
 #     cp /src/cert.pem /out/deploy-certs/judge-helper.crt
 #
 :8443 {
-	tls /certs/cert.pem /certs/key.pem
+	tls /certs/cert.pem /certs/key.pem {
+		protocols tls1.2 tls1.3
+	}
 
 	# Проксируем весь трафик в контейнер приложения (порт внутри сети стека — 8000).
 	reverse_proxy app:8000

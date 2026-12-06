@@ -1,6 +1,6 @@
 """Безопасность: пароли и JWT.
 
-* Пароли — PBKDF2-HMAC-SHA256 со случайной солью (не хранятся в открытом виде).
+* Новые пароли хранятся в bcrypt. Старые записи PBKDF2 заменяются при входе.
 * Токены — JWT (HS256): проверяются подпись, срок действия и алгоритм.
   Access-токены короткоживущие; refresh-токены — длительные, ротируются при logout.
   Актуальность всех токенов пользователя управляется версией token_version
@@ -9,17 +9,21 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import secrets
 import uuid
 from datetime import timedelta
 from typing import Any
 
+import bcrypt
 import jwt
 
 from .models import utcnow
 
 ITERATIONS = 100_000
+BCRYPT_ROUNDS = 12
+PASSWORD_PREFIX = "bcrypt-sha256:"
 ALGORITHM = "HS256"
 
 
@@ -27,12 +31,17 @@ ALGORITHM = "HS256"
 
 
 def hash_password(password: str) -> str:
-    salt = secrets.token_hex(16)
-    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), ITERATIONS).hex()
-    return f"{salt}${digest}"
+    encoded = base64.b64encode(hashlib.sha256(password.encode()).digest())
+    return PASSWORD_PREFIX + bcrypt.hashpw(encoded, bcrypt.gensalt(BCRYPT_ROUNDS)).decode("ascii")
 
 
 def verify_password(password: str, stored: str) -> bool:
+    if stored.startswith(PASSWORD_PREFIX):
+        encoded = base64.b64encode(hashlib.sha256(password.encode()).digest())
+        try:
+            return bcrypt.checkpw(encoded, stored[len(PASSWORD_PREFIX) :].encode("ascii"))
+        except ValueError:
+            return False
     try:
         salt, digest = stored.split("$", 1)
     except ValueError:

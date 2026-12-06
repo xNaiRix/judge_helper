@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from judge_helper.models import Competition, utcnow
+from judge_helper.services import sweep_expired
 from tests.conftest import auth
 
 
@@ -66,18 +67,18 @@ class TestCsv:
             "Категория",
             "Показатель",
             "Среднее",
-            "Максимум",
             "Минимум",
+            "Максимум",
             "Медиана",
         ]
-        # Две категории (Взрослые, Юниоры) × 3 показателя
-        assert len(lines) == 1 + 2 * 3
+        # Четыре категории × выбранный критерий и соревновательный балл.
+        assert len(lines) == 1 + 4 * 2
         # Взрослые: оба судьи (10 и 10) → среднее 10,00.
         # Десятичная запятая: Excel в русской локали не превращает баллы в даты
         assert any(line.startswith("Взрослые;Соревновательный балл;10,00") for line in lines)
         for line in lines[1:]:
             values = line.split(";")[2:]
-            assert all("," in v for v in values)
+            assert all(not v or "," in v for v in values)
             assert all("." not in v for v in values)
 
     def test_csv_before_finish(self, client, users, started_competition):
@@ -110,7 +111,7 @@ class TestPng:
     def test_unknown_category(self, client, users, finished_competition):
         comp = finished_competition["comp"]
         r = client.get(
-            f"/competitions/{comp['id']}/reports/chart.png?category=Дети",
+            f"/competitions/{comp['id']}/reports/chart.png?category=Несуществующая",
             headers=auth(users["judge"]["token"]),
         )
         assert r.status_code == 422
@@ -162,7 +163,9 @@ class TestAutoDelete:
         db.commit()
         db.close()
 
-        # sweep срабатывает при запросе списка
+        # Симулируем запуск плановой очистки.
+        with client.app.state.session_factory() as db:
+            sweep_expired(db)
         r = client.get("/competitions", headers=auth(users["admin"]["token"]))
         assert all(c["id"] != comp["id"] for c in r.json())
 

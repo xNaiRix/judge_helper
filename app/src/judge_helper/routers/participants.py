@@ -6,7 +6,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from ..database import lock_for_write
 from ..deps import get_current_user, get_db
+from ..idempotency import Action
 from ..models import CompetitionStatus, Participant, User
 from ..schemas import ParticipantIn, ParticipantOut, ParticipantUpdateIn
 from ..services import (
@@ -58,6 +60,10 @@ def create_participant(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    lock_for_write(db)
+    action = Action(db, request, user.id, data.model_dump(mode="json"))
+    if (previous := action.previous()) is not None:
+        return previous
     comp = require_member(db, competition_id, user)
     require_admin(comp, user)
     # Редактирование состава разрешено только до начала соревнования (ТЗ)
@@ -104,9 +110,9 @@ def create_participant(
         participant.id,
         new_value={"fio": normalized, "category": participant.category},
     )
+    result = action.store(ParticipantOut.model_validate(participant).model_dump(mode="json"))
     db.commit()
-    db.refresh(participant)
-    return ParticipantOut.model_validate(participant)
+    return result
 
 
 @router.patch(
@@ -122,6 +128,7 @@ def update_participant(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    lock_for_write(db)
     comp = require_member(db, competition_id, user)
     require_admin(comp, user)
     require_status(comp, CompetitionStatus.planned)
@@ -187,6 +194,7 @@ def delete_participant(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    lock_for_write(db)
     comp = require_member(db, competition_id, user)
     require_admin(comp, user)
     require_status(comp, CompetitionStatus.planned)

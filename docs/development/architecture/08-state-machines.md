@@ -2,7 +2,7 @@
 
 **Назначение.** Зафиксировать допустимые состояния и переходы для сущностей, где ошибка
 в состоянии приводит к нарушению требований: соревнование, приглашение, одноразовый токен,
-учётная запись, элемент офлайн-синхронизации.
+учётная запись.
 
 **Источники:** `routers/competitions.py` (`start_competition`, `finish_competition`,
 `delete_competition`, обработчики приглашений), `routers/auth.py`, `routers/scores.py`,
@@ -64,7 +64,7 @@ stateDiagram-v2
 
 | Из | Событие | Условие | Результат |
 | :--- | :--- | :--- | :--- |
-| — | `POST /invites` | Администратор, соревнование `planned`, email ещё не приглашён | `pending`, `expires_at = сейчас + 7 дней`, письмо-имитация |
+| — | `POST /invites` | Администратор, соревнование `planned`, email ещё не приглашён | `pending`, `expires_at = сейчас + 7 дней`, письмо в очереди SMTP |
 | `pending` | `POST /accept` | Соревнование `planned` | `accepted`, пользователь добавлен в `judges`, уведомление администратору |
 | `pending` | `POST /decline` | Соревнование `planned` | `declined` |
 | `pending` | `POST /start` | — | Все `pending` → `expired` (правило ТЗ 3.1) |
@@ -124,31 +124,6 @@ stateDiagram-v2
 | Выход | `jti` access-токена попадает в `revoked_tokens` | Текущий токен недействителен |
 | Сброс пароля | `token_version` увеличивается, пароль заменяется | **Все** ранее выпущенные токены недействительны |
 | Блокировка входа | 5 неудач за 15 минут по email+IP | Временная блокировка в памяти процесса |
-
----
-
-## 8.5. Элемент офлайн-синхронизации оценки
-
-```mermaid
-stateDiagram-v2
-    [*] --> received: элемент очереди в POST /scores/sync
-    received --> applied_new: оценки ещё нет<br/>INSERT, аудит create
-    received --> applied_update: client_time ≥ сохранённого<br/>UPDATE, уведомление score_overwritten
-    received --> skipped_older: client_time < сохранённого<br/>аудит conflict_overwritten = true
-    applied_new --> [*]: ответ applied = true, reason = applied
-    applied_update --> [*]: ответ applied = true, reason = applied
-    skipped_older --> [*]: ответ applied = false, reason = older
-```
-
-| Состояние | Условие | Запись в БД | Ответ клиенту |
-| :--- | :--- | :--- | :--- |
-| `applied_new` | Записи нет | Новая строка `scores` | `applied: true`, `reason: applied` |
-| `applied_update` | Входящее время ≥ сохранённого | Обновление значений и `client_time` | `applied: true`, `reason: applied` |
-| `skipped_older` | Входящее время старее | Только запись в `audit_log` (конфликт) | `applied: false`, `reason: older` |
-
-**Почему так.** Правило LWW (last-write-wins) выбрано в ТЗ для офлайн-режима: судья может
-работать без сети, а при восстановлении связи его очередь «догоняет» сервер. Проигравшая запись
-не удаляется бесследно — она сохраняется в аудите, чтобы конфликт можно было разобрать.
 
 ---
 

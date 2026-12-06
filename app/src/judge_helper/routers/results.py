@@ -1,41 +1,74 @@
 """Итоговые результаты завершённого соревнования."""
 
-from __future__ import annotations
-
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..deps import get_current_user, get_db
-from ..models import (
-    Category,
-    CompetitionStatus,
-    Judge,
-    Participant,
-    User,
-)
+from ..models import Category, Competition, CompetitionStatus, Participant, User
 from ..schemas import JudgeScoreOut, ParticipantOut, ResultRow
-from ..services import participant_scores, require_member
-from ..utils import mean, round2
+from ..scoring import averages, competition_criteria, score_groups, score_values
+from ..services import comp_judge_users, require_member
 
 router = APIRouter(prefix="/competitions/{competition_id}/results", tags=["Результаты"])
 
-SORT_FIELDS = {"competition_score", "artistry_score", "technique_score"}
+
+def final_results(db: Session, comp: Competition, breakdown: bool = False) -> list[ResultRow]:
+    criteria = competition_criteria(comp)
+    grouped = score_groups(db, comp.id)
+    judges = {judge.id: judge for judge in comp_judge_users(db, comp.id)} if breakdown else {}
+    rows = []
+    for participant in db.scalars(
+        select(Participant).where(Participant.competition_id == comp.id).order_by(Participant.id)
+    ):
+        scores = grouped.get(participant.id, [])
+        criteria_scores, total = averages(criteria, scores)
+        details = [] if breakdown else None
+        for score in scores if breakdown else ():
+            judge = judges.get(score.judge_id)
+            if judge is not None:
+                values = score_values(score)
+                details.append(
+                    JudgeScoreOut(
+                        judge=judge.full_name,
+                        email=judge.email,
+                        values=values,
+                        artistry=values.get("artistry"),
+                        technique=values.get("technique"),
+                        total=sum(values.values()),
+                        comment=score.comment,
+                    )
+                )
+        rows.append(
+            ResultRow(
+                participant=ParticipantOut.model_validate(participant),
+                competition_score=total,
+                artistry_score=criteria_scores.get("artistry"),
+                technique_score=criteria_scores.get("technique"),
+                criteria_scores=criteria_scores,
+                judges=details,
+            )
+        )
+    return rows
 
 
-@router.get(
-    "",
-    response_model=list[ResultRow],
-    summary="Результаты (после завершения; администратору — с разбивкой по судьям)",
-)
+def sort_results(rows: list[ResultRow], key: str, order: str = "desc") -> list[ResultRow]:
+    def value(row):
+        return (
+            row.competition_score if key == "competition_score" else row.criteria_scores.get(key)
+        )
+
+    present = [row for row in rows if value(row) is not None]
+    missing = [row for row in rows if value(row) is None]
+    return sorted(present, key=value, reverse=order == "desc") + missing
+
+
+@router.get("", response_model=list[ResultRow], summary="Результаты после завершения")
 def get_results(
     competition_id: int,
-    sort_by: str = Query(
-        "competition_score",
-        pattern="^(competition_score|artistry_score|technique_score)$",
-    ),
+    sort_by: str = Query("competition_score"),
     order: str = Query("desc", pattern="^(asc|desc)$"),
-    category: Category | None = Query(None, description="Фильтр по категории"),
+    category: Category | None = None,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -44,67 +77,10 @@ def get_results(
         raise HTTPException(
             status_code=409, detail="Результаты доступны только после завершения соревнования"
         )
-    is_admin = comp.admin_id == user.id
-
-    participants = (
-        db.execute(
-            select(Participant)
-            .where(Participant.competition_id == competition_id)
-            .order_by(Participant.id)
-        )
-        .scalars()
-        .all()
-    )
-
-    # Судьи соревнования — для разбивки (только администратору)
-    judges_by_id: dict[int, User] = {}
-    if is_admin:
-        for j in db.execute(
-            select(User)
-            .join(Judge, Judge.user_id == User.id)
-            .where(Judge.competition_id == competition_id)
-        ).scalars():
-            judges_by_id[j.id] = j
-
-    rows: list[ResultRow] = []
-    for p in participants:
-        if category is not None and p.category != category.value:
-            continue
-        scores = participant_scores(db, competition_id, p.id)
-        if scores:
-            competition_score = round2(mean([s.artistry + s.technique for s in scores]))
-            artistry_score = round2(mean([s.artistry for s in scores]))
-            technique_score = round2(mean([s.technique for s in scores]))
-        else:
-            # Пустой набор оценок даёт null, а не 0 (ТЗ)
-            competition_score = artistry_score = technique_score = None
-
-        breakdown = None
-        if is_admin:
-            breakdown = [
-                JudgeScoreOut(
-                    judge=judges_by_id[s.judge_id].full_name,
-                    email=judges_by_id[s.judge_id].email,
-                    artistry=s.artistry,
-                    technique=s.technique,
-                    total=s.artistry + s.technique,
-                    comment=s.comment,
-                )
-                for s in scores
-                if s.judge_id in judges_by_id
-            ]
-        rows.append(
-            ResultRow(
-                participant=ParticipantOut.model_validate(p),
-                competition_score=competition_score,
-                artistry_score=artistry_score,
-                technique_score=technique_score,
-                judges=breakdown,
-            )
-        )
-
-    # Сортировка по округлённому значению; участники без оценок — всегда в конце
-    non_null = [r for r in rows if getattr(r, sort_by) is not None]
-    nulls = [r for r in rows if getattr(r, sort_by) is None]
-    non_null.sort(key=lambda r: getattr(r, sort_by), reverse=(order == "desc"))
-    return non_null + nulls
+    key = {"artistry_score": "artistry", "technique_score": "technique"}.get(sort_by, sort_by)
+    if key != "competition_score" and key not in {c["id"] for c in competition_criteria(comp)}:
+        raise HTTPException(status_code=422, detail="Неизвестный критерий сортировки")
+    rows = final_results(db, comp, breakdown=comp.admin_id == user.id)
+    if category is not None:
+        rows = [row for row in rows if row.participant.category == category.value]
+    return sort_results(rows, key, order)

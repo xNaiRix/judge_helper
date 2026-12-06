@@ -6,10 +6,12 @@ import enum
 from datetime import datetime, timezone
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     DateTime,
     ForeignKey,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -54,6 +56,8 @@ class User(Base):
     notifications_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     email_notifications_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    confirmation_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    last_active_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class Competition(Base):
@@ -65,6 +69,8 @@ class Competition(Base):
     name: Mapped[str] = mapped_column(String(200))
     place: Mapped[str] = mapped_column(String(200))
     dates: Mapped[str] = mapped_column(String(200))  # дата/диапазон/перечисление дат (ДД.ММ.ГГГГ)
+    date_periods: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True)
+    criteria: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True)
     status: Mapped[str] = mapped_column(String(16), default=CompetitionStatus.planned.value)
     admin_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     deleted: Mapped[bool] = mapped_column(Boolean, default=False)  # soft-delete
@@ -101,6 +107,8 @@ class Invite(Base):
     status: Mapped[str] = mapped_column(String(16), default="pending")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    link_token: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    decline_token: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
 
 class Participant(Base):
@@ -141,6 +149,7 @@ class Score(Base):
     participant_id: Mapped[int] = mapped_column(ForeignKey("participants.id"))
     artistry: Mapped[int] = mapped_column(Integer)  # 0..10
     technique: Mapped[int] = mapped_column(Integer)  # 0..10
+    criterion_values: Mapped[dict[str, int] | None] = mapped_column(JSON, nullable=True)
     comment: Mapped[str] = mapped_column(Text, default="")
     client_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     server_received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -188,8 +197,23 @@ class Notification(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class PushSubscription(Base):
+    __tablename__ = "push_subscriptions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    endpoint: Mapped[str] = mapped_column(String(2048), unique=True)
+    keys: Mapped[dict] = mapped_column(JSON)
+
+
+class PushDelivery(Base):
+    __tablename__ = "push_deliveries"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    subscription_id: Mapped[int] = mapped_column(ForeignKey("push_subscriptions.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class EmailOutbox(Base):
-    """Исходящие email-дубликаты уведомлений (имитация отправки почты)."""
+    """Очередь исходящих писем."""
 
     __tablename__ = "email_outbox"
 
@@ -198,6 +222,38 @@ class EmailOutbox(Base):
     subject: Mapped[str] = mapped_column(String(255))
     body: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    protocol_job_id: Mapped[int | None] = mapped_column(ForeignKey("protocol_jobs.id"), index=True)
+
+
+class ProtocolJob(Base):
+    """Одна принятая заявка на отправку протокола."""
+
+    __tablename__ = "protocol_jobs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    competition_id: Mapped[int] = mapped_column(ForeignKey("competitions.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    address_count: Mapped[int] = mapped_column(Integer)
+    pdf: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ActionReceipt(Base):
+    """Результат уже выполненного запроса клиента."""
+
+    __tablename__ = "action_receipts"
+    __table_args__ = (UniqueConstraint("user_id", "scope", "key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    scope: Mapped[str] = mapped_column(String(80))
+    key: Mapped[str] = mapped_column(String(128))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    result: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class AuditLog(Base):

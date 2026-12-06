@@ -9,8 +9,15 @@ description = "Упрощённый backend приложения «Помощн�
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.110,<1.0",
-    "uvicorn[standard]>=0.29",
+    "uvicorn[standard]>=0.30",
     "sqlalchemy>=2.0",
+    "pyjwt>=2.8",
+    "bcrypt>=5.0,<6",
+    "cryptography>=45,<50",
+    "pywebpush>=2,<3",
+    "requests>=2.31,<3",
+    "pillow>=13.0.0",
+    "reportlab>=4.0",
 ]
 
 [project.optional-dependencies]
@@ -20,14 +27,36 @@ dev = [
     "httpx>=0.27",
     "httpx2>=2.16",
     "ruff>=0.6",
+    "allure-pytest==2.16.2",
 ]
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+judge_helper = ["static/*"]
+
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+
+markers = [
+    "auto_01: AUTO-01 учётные записи и сеансы",
+    "auto_02: AUTO-02 соревнования и состав судей",
+    "auto_03: AUTO-03 приглашения и уведомления",
+    "auto_04: AUTO-04 участники",
+    "auto_05: AUTO-05 критерии, оценки и завершение",
+    "auto_06: AUTO-06 результаты и выгрузка таблицы",
+    "auto_07: AUTO-07 график, протокол и отправка",
+    "auto_08: AUTO-08 хранение, надёжность и инфраструктура",
+    "auto_09: AUTO-09 веб-интерфейс и локализация",
+    "unit: юнит-тест",
+    "integration: интеграционный тест",
+    "e2e: сквозной автоматический тест",
+    "functional: функциональный тест",
+    "nonfunctional: нефункциональный тест",
+    "smoke: smoke-проверка",
+]
 addopts = "-q"
 
 [tool.ruff]

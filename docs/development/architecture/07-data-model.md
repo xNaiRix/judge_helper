@@ -12,7 +12,7 @@ erDiagram
         int id PK
         string email UK "уникальный, индекс"
         string full_name
-        string password_hash "PBKDF2 + соль"
+        string password_hash "bcrypt"
         bool email_confirmed
         int token_version "сброс пароля ++"
         bool notifications_enabled
@@ -68,8 +68,7 @@ erDiagram
         int artistry "0..10 (валидация схемой)"
         int technique "0..10 (валидация схемой)"
         text comment
-        datetime client_time "время клиента для LWW"
-        datetime server_received_at
+        json criterion_values "баллы по критериям"
         datetime updated_at
     }
 
@@ -144,11 +143,11 @@ erDiagram
 | `judges` | Связь «судья ↔ соревнование» | Пара `(competition_id, user_id)` уникальна |
 | `invites` | Приглашения по email | Статус `pending` до принятия/отклонения/истечения; срок 7 дней |
 | `participants` | Участники соревнования | Пара `(competition_id, normalized_fio)` уникальна — защита от дублей ФИО |
-| `scores` | Оценки судьи участнику | Тройка `(competition_id, judge_id, participant_id)` уникальна; хранится клиентское время для LWW |
+| `scores` | Оценки судьи участнику | Тройка `(competition_id, judge_id, participant_id)` уникальна; баллы по критериям хранятся в одной записи |
 | `auth_tokens` | Одноразовые токены подтверждения email и сброса пароля | Токен уникален; `used` исключает повторное использование; срок 24 часа |
 | `revoked_tokens` | Отозванные JWT при выходе | Проверка по `jti` при каждом запросе |
 | `notifications` | Внутренние уведомления | Учитывают настройки пользователя |
-| `email_outbox` | Имитация отправленных писем | Внешний SMTP не используется |
+| `email_outbox` | Очередь исходящих писем | Для получателя сохраняется статус доставки |
 | `audit_log` | Аудит действий | JSON old/new, `request_id`, флаг конфликта; хранится 180 дней |
 
 ## Ограничения целостности
@@ -158,7 +157,7 @@ erDiagram
 | `users.email` UNIQUE | `models.py` | Один аккаунт на email |
 | `uq_judge_pair (competition_id, user_id)` | `models.py` | Нельзя дважды добавить судью в соревнование |
 | `uq_participant_fio (competition_id, normalized_fio)` | `models.py` | Дубли ФИО в одном соревновании невозможны даже при разном регистре и лишних пробелах |
-| `uq_score_trio (competition_id, judge_id, participant_id)` | `models.py` | Повторная оценка — обновление, а не дубль (основа LWW) |
+| `uq_score_trio (competition_id, judge_id, participant_id)` | `models.py` | Повторная оценка — обновление одной записи |
 | `auth_tokens.token` UNIQUE, `revoked_tokens.jti` UNIQUE | `models.py` | Одноразовость и однозначность токенов |
 
 **Важное уточнение про оценки 0..10.** В базе колонки `artistry` и `technique` — обычные

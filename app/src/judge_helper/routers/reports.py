@@ -1,155 +1,87 @@
-"""Отчёты: статистика по судьям, гистограмма (CSV/PNG), PDF-протокол.
-
-Доступно судьям соревнования после его завершения (ТЗ, разделы
-«Завершение соревнований» и «Формирование протокола»)."""
+"""Статистика, выгрузки и отправка протокола."""
 
 from __future__ import annotations
 
 import csv
 import io
 import statistics
-from dataclasses import dataclass
+import textwrap
+from datetime import datetime, timedelta
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
+from PIL import Image, ImageDraw, ImageFont
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..database import lock_for_write
 from ..deps import get_current_user, get_db
+from ..idempotency import Action
 from ..models import (
+    Category,
     Competition,
     CompetitionStatus,
-    Participant,
-    Score,
+    EmailOutbox,
+    ProtocolJob,
     User,
+    utcnow,
 )
-from ..schemas import JudgeStatEntry, JudgeStatsRow
-from ..services import (
-    comp_judge_users,
-    fio_display,
-    participant_scores,
-    require_admin,
-    require_member,
-)
+from ..schemas import JudgeStatEntry, JudgeStatsRow, ProtocolShareIn
+from ..scoring import averages, competition_criteria, score_groups, score_values
+from ..services import audit, comp_judge_users, fio_display, require_admin, require_member
+from ..settings import settings
 from ..utils import mean, round2
+from .results import final_results, sort_results
 
 router = APIRouter(prefix="/competitions/{competition_id}", tags=["Отчёты и статистика"])
-
-INDICATORS = (
-    ("Артистичность", "artistry"),
-    ("Техника", "technique"),
-    ("Соревновательный балл", "total"),
-)
-
-
-@dataclass
-class FinalRow:
-    participant: Participant
-    artistry: float | None
-    technique: float | None
-    competition_score: float | None
-    scores: list[Score]
+TOTAL = "Соревновательный балл"
 
 
 def _require_finished(db: Session, competition_id: int, user: User) -> Competition:
     comp = require_member(db, competition_id, user)
     if comp.status != CompetitionStatus.finished.value:
         raise HTTPException(
-            status_code=409, detail="Отчёты доступны только после завершения соревнования"
+            status_code=409, detail="Отчёты доступны после завершения соревнования"
         )
     return comp
 
 
-def final_rows(db: Session, competition_id: int) -> list[FinalRow]:
-    """Итоговые показатели участников (средние по оценившим судьям)."""
-    rows: list[FinalRow] = []
-    for p in db.execute(
-        select(Participant)
-        .where(Participant.competition_id == competition_id)
-        .order_by(Participant.id)
-    ).scalars():
-        scores = participant_scores(db, competition_id, p.id)
-        if scores:
-            rows.append(
-                FinalRow(
-                    participant=p,
-                    artistry=round2(mean([s.artistry for s in scores])),
-                    technique=round2(mean([s.technique for s in scores])),
-                    competition_score=round2(mean([s.artistry + s.technique for s in scores])),
-                    scores=scores,
-                )
-            )
-        else:
-            rows.append(FinalRow(p, None, None, None, []))
-    return rows
-
-
-def _category_stats(rows: list[FinalRow]) -> dict[str, dict[str, dict[str, float]]]:
-    """По каждой категории: среднее/макс/мин/медиана по каждому показателю."""
-    stats: dict[str, dict[str, dict[str, float]]] = {}
-    for row in rows:
-        cat = row.participant.category
-        stats.setdefault(cat, {"artistry": [], "technique": [], "total": []})
-        if row.artistry is not None:
-            stats[cat]["artistry"].append(row.artistry)
-            stats[cat]["technique"].append(row.technique)
-            stats[cat]["total"].append(row.competition_score)
-    result: dict[str, dict[str, dict[str, float]]] = {}
-    for cat, values in stats.items():
-        result[cat] = {}
-        for _, key in INDICATORS:
-            data = values[key]
-            if data:
-                result[cat][key] = {
-                    "mean": round2(mean(data)),
-                    "max": round2(max(data)),
-                    "min": round2(min(data)),
-                    "median": round2(statistics.median(data)),
-                }
-    return result
-
-
-# --------------------------- Статистика по судьям ---------------------------
-
-
-@router.get(
-    "/judges/stats",
-    response_model=list[JudgeStatsRow],
-    summary="Список по судьям: средние оценки и развёрнутые баллы",
-)
+@router.get("/judges/stats", response_model=list[JudgeStatsRow])
 def judges_stats(
     competition_id: int,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    # Список по судьям доступен только администратору соревнования (ТЗ)
     comp = _require_finished(db, competition_id, user)
     require_admin(comp, user)
-    finals = {r.participant.id: r for r in final_rows(db, competition_id)}
+    criteria = competition_criteria(comp)
+    finals = {row.participant.id: row for row in final_results(db, comp)}
+    scores_by_judge = {}
+    for group in score_groups(db, comp.id).values():
+        for score in group:
+            scores_by_judge.setdefault(score.judge_id, []).append(score)
 
-    result: list[JudgeStatsRow] = []
-    for judge in comp_judge_users(db, competition_id):
-        scores = list(
-            db.execute(
-                select(Score)
-                .where(Score.competition_id == competition_id, Score.judge_id == judge.id)
-                .order_by(Score.participant_id)
-            ).scalars()
-        )
+    result = []
+    for judge in comp_judge_users(db, comp.id):
+        scores = scores_by_judge.get(judge.id, [])
+        avg, total = averages(criteria, scores)
         entries = []
-        for s in scores:
-            final = finals.get(s.participant_id)
-            p = final.participant if final else db.get(Participant, s.participant_id)
+        for score in scores:
+            final = finals[score.participant_id]
+            values = score_values(score)
             entries.append(
                 JudgeStatEntry(
-                    participant=fio_display(p),
-                    category=p.category,
-                    artistry=s.artistry,
-                    artistry_final=final.artistry if final else None,
-                    technique=s.technique,
-                    technique_final=final.technique if final else None,
-                    total=s.artistry + s.technique,
-                    competition_score=final.competition_score if final else None,
+                    participant=fio_display(final.participant),
+                    category=final.participant.category,
+                    values=values,
+                    criteria_scores=final.criteria_scores,
+                    artistry=values.get("artistry"),
+                    technique=values.get("technique"),
+                    artistry_final=final.artistry_score,
+                    technique_final=final.technique_score,
+                    total=sum(values.values()),
+                    competition_score=final.competition_score,
                 )
             )
         result.append(
@@ -157,206 +89,233 @@ def judges_stats(
                 judge_id=judge.id,
                 full_name=judge.full_name,
                 email=judge.email,
-                avg_artistry=round2(mean([s.artistry for s in scores])),
-                avg_technique=round2(mean([s.technique for s in scores])),
-                avg_total=round2(mean([s.artistry + s.technique for s in scores])),
+                averages=avg,
+                avg_artistry=avg.get("artistry"),
+                avg_technique=avg.get("technique"),
+                avg_total=total,
                 entries=entries,
             )
         )
     return result
 
 
-# --------------------------------- CSV --------------------------------------
+def _csv_response(filename: str, rows: list) -> Response:
+    output = io.StringIO()
+    writer = csv.writer(output, delimiter=";")
+    for row in rows:
+        writer.writerow([_csv_value(value) for value in row])
+    return Response(
+        output.getvalue().encode("utf-8-sig"),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
-@router.get("/reports/chart.csv", summary="Данные гистограммы в CSV", response_class=Response)
-def chart_csv(
+def _csv_value(value):
+    if value is None:
+        return ""
+    if isinstance(value, float):
+        return f"{value:.2f}".replace(".", ",")
+    if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
+        return "'" + value
+    return value
+
+
+@router.get("/results.csv", response_class=Response)
+def results_csv(
     competition_id: int,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    _require_finished(db, competition_id, user)
-    stats = _category_stats(final_rows(db, competition_id))
-
-    def num(value: float) -> str:
-        """Число с десятичной ЗАПЯТОЙ: иначе Excel в русской локали
-        принимает «8.00» за дату (8 мая), а не балл."""
-        return f"{value:.2f}".replace(".", ",")
-
-    buffer = io.StringIO()
-    buffer.write("\ufeff")  # BOM для корректного отображения кириллицы в Excel
-    writer = csv.writer(buffer, delimiter=";")
-    writer.writerow(["Категория", "Показатель", "Среднее", "Максимум", "Минимум", "Медиана"])
-    for cat in sorted(stats):
-        for label, key in INDICATORS:
-            if key in stats[cat]:
-                v = stats[cat][key]
-                writer.writerow(
-                    [
-                        cat,
-                        label,
-                        num(v["mean"]),
-                        num(v["max"]),
-                        num(v["min"]),
-                        num(v["median"]),
-                    ]
-                )
-    return Response(
-        content=buffer.getvalue(),
-        media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="chart_{competition_id}.csv"'},
+    comp = _require_finished(db, competition_id, user)
+    criteria = competition_criteria(comp)
+    alphabetical = sorted(
+        final_results(db, comp), key=lambda r: fio_display(r.participant).casefold()
     )
+    rows = [["ФИО", "Категория", *[c["name"] for c in criteria], TOTAL]]
+    for row in sort_results(alphabetical, "competition_score"):
+        rows.append(
+            [
+                fio_display(row.participant),
+                row.participant.category,
+                *[row.criteria_scores[c["id"]] for c in criteria],
+                row.competition_score,
+            ]
+        )
+    return _csv_response(f"results_{comp.id}.csv", rows)
 
 
-# --------------------------------- PNG --------------------------------------
+def _chart_data(db, comp, mode, category, criterion_id):
+    criteria = competition_criteria(comp)
+    mode = mode or ("criteria" if category is not None else "categories")
+    if mode == "criteria":
+        if category is None or criterion_id is not None:
+            raise HTTPException(status_code=422, detail="Выберите одну категорию")
+        categories = [category]
+    else:
+        if category is not None:
+            raise HTTPException(status_code=422, detail="Выберите один критерий")
+        criterion_id = criterion_id or criteria[0]["id"]
+        categories = list(Category)
+
+    series = criteria if mode == "criteria" else [c for c in criteria if c["id"] == criterion_id]
+    if not series:
+        raise HTTPException(status_code=422, detail="Критерий не найден")
+    grouped = {cat.value: [] for cat in categories}
+    for row in final_results(db, comp):
+        if row.participant.category in grouped:
+            grouped[row.participant.category].append(row)
+    points = []
+    for name, rows in grouped.items():
+        for field in [*series, {"id": None, "name": TOTAL}]:
+            key = field["id"]
+            values = [
+                row.criteria_scores[key] if key is not None else row.competition_score
+                for row in rows
+            ]
+            values = [value for value in values if value is not None]
+            stats = None
+            if values:
+                stats = {
+                    "mean": round2(mean(values)),
+                    "min": min(values),
+                    "max": max(values),
+                    "median": round2(statistics.median(values)),
+                }
+            points.append(
+                {
+                    "category": name,
+                    "indicator": field["name"],
+                    "panel": "criteria" if key is not None else "total",
+                    "statistics": stats,
+                }
+            )
+    return {"mode": mode, "total_max": 10 * len(criteria), "points": points}
 
 
-def _load_pil_font(size: int = 13):
-    """Шрифт с поддержкой кириллицы (обязательна русская локализация, ТЗ).
+@router.get("/reports/chart")
+def chart(
+    competition_id: int,
+    mode: Literal["categories", "criteria"] | None = None,
+    category: Category | None = None,
+    criterion_id: str | None = None,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    comp = _require_finished(db, competition_id, user)
+    return _chart_data(db, comp, mode, category, criterion_id)
 
-    Стандартный bitmap-шрифт PIL кириллицу не содержит, поэтому ищем
-    системный TTF (Windows: Arial; Linux: DejaVu/Liberation)."""
-    from PIL import ImageFont
 
+@router.get("/reports/chart.csv", response_class=Response)
+def chart_csv(
+    competition_id: int,
+    mode: Literal["categories", "criteria"] | None = None,
+    category: Category | None = None,
+    criterion_id: str | None = None,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    data = chart(competition_id, mode, category, criterion_id, user, db)
+    rows = [["Категория", "Показатель", "Среднее", "Минимум", "Максимум", "Медиана"]]
+    for point in data["points"]:
+        measures = point["statistics"] or {}
+        rows.append(
+            [
+                point["category"],
+                point["indicator"],
+                *[measures.get(key) for key in ("mean", "min", "max", "median")],
+            ]
+        )
+    return _csv_response(f"chart_{competition_id}.csv", rows)
+
+
+def _image_font(size):
     for path in _FONT_CANDIDATES:
         try:
             return ImageFont.truetype(path, size)
-        except Exception:
+        except OSError:
             continue
-    return ImageFont.load_default()
+    return ImageFont.load_default(size)
 
 
-@router.get("/reports/chart.png", summary="Гистограмма по категориям в PNG")
+@router.get("/reports/chart.png", response_class=Response)
 def chart_png(
     competition_id: int,
-    category: str | None = Query(None, description="Одна категория; без параметра — все вместе"),
+    mode: Literal["categories", "criteria"] | None = None,
+    category: Category | None = None,
+    criterion_id: str | None = None,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    from PIL import Image, ImageDraw
-
-    comp = _require_finished(db, competition_id, user)
-    stats = _category_stats(final_rows(db, competition_id))
-    if category is not None:
-        if category not in stats:
-            raise HTTPException(status_code=422, detail="Нет данных для указанной категории")
-        stats = {category: stats[category]}
-
-    cats = sorted(stats)
-    if not cats:
-        raise HTTPException(status_code=409, detail="Нет оценок для построения графика")
-
-    width, height = 980, 560
-    margin_left, margin_bottom, top = 90, 90, 70
-    image = Image.new("RGB", (width, height), "white")
+    data = chart(competition_id, mode, category, criterion_id, user, db)
+    points = [p for p in data["points"] if p["panel"] == "criteria"]
+    width = max(800, 120 * len(points) + 110)
+    height = 730
+    image = Image.new("RGB", (width, height), "#ffffff")
     draw = ImageDraw.Draw(image)
-
-    # Значения и шкала
-    all_values = [
-        stats[cat][k][m]
-        for cat in cats
-        for k in ("artistry", "technique", "total")
-        for m in ("mean", "max", "min", "median")
-        if k in stats[cat]
-    ]
-    scale_max = max(all_values + [1]) * 1.1
-    plot_h = height - margin_bottom - top
-
-    def y_of(value: float) -> float:
-        return height - margin_bottom - (value / scale_max) * plot_h
-
-    # Оси
-    draw.line([(margin_left, top), (margin_left, height - margin_bottom)], fill="black", width=2)
-    draw.line(
-        [(margin_left, height - margin_bottom), (width - 20, height - margin_bottom)],
-        fill="black",
-        width=2,
-    )
-
-    bar_group_w = (width - margin_left - 40) / len(cats)
-    bar_w = min(52, bar_group_w / 3.6)
-    colors = {"artistry": (66, 133, 244), "technique": (52, 168, 83), "total": (251, 146, 60)}
-    labels = {
-        "artistry": "Артистичность",
-        "technique": "Техника",
-        "total": "Соревновательный балл",
-    }
-    font = _load_pil_font(13)
-    font_small = _load_pil_font(11)
-    font_title = _load_pil_font(17)
-
-    for gi, cat in enumerate(cats):
-        x0 = margin_left + gi * bar_group_w + bar_group_w / 2 - 1.5 * bar_w
-        for bi, key in enumerate(("artistry", "technique", "total")):
-            if key not in stats[cat]:
-                continue
-            v = stats[cat][key]
-            bx = x0 + bi * (bar_w + 6)
-            top_y = y_of(v["mean"])
-            # Столбец (среднее)
-            draw.rectangle(
-                [bx, top_y, bx + bar_w, height - margin_bottom], fill=colors[key], outline="black"
-            )
-            # Линии: зелёная — макс, красная — мин, жёлтая — медиана (ТЗ)
-            for value, color in (
-                (v["max"], (0, 160, 0)),
-                (v["min"], (220, 0, 0)),
-                (v["median"], (240, 190, 0)),
-            ):
-                ly = y_of(value)
-                draw.line([bx - 3, ly, bx + bar_w + 3, ly], fill=color, width=3)
-            draw.text(
-                (bx, top_y - 16), f"{v['mean']:.2f}", fill="black", anchor="ma", font=font_small
-            )
-        # Подпись категории
+    small, normal, title = _image_font(12), _image_font(16), _image_font(21)
+    markers = {"min": "#b91c1c", "median": "#9a5800", "max": "#087542"}
+    for top, panel, limit, label in (
+        (18, "criteria", 10, "Критерии"),
+        (365, "total", data["total_max"], TOTAL),
+    ):
+        chart_points = [p for p in data["points"] if p["panel"] == panel]
+        if data["mode"] == "criteria" and category is not None:
+            subtitle = category.value
+        else:
+            subtitle = chart_points[0]["indicator"] if panel == "criteria" else ""
         draw.text(
-            (x0 + 1.5 * bar_w, height - margin_bottom + 12),
-            cat,
-            fill="black",
-            anchor="ma",
-            font=font,
+            (50, top), " — ".join(filter(None, (label, subtitle))), font=title, fill="#182236"
         )
+        floor, ceiling = top + 215, top + 51
+        for position in range(6):
+            y = floor - (floor - ceiling) * position / 5
+            draw.line((55, y, width - 35, y), fill="#d8e0eb")
+            draw.text((13, y - 6), f"{limit * position / 5:g}", fill="#182236", font=small)
+        slot = (width - 100) / len(chart_points)
+        for i, point in enumerate(chart_points):
+            mid = 60 + slot * (i + 0.5)
+            stats = point["statistics"]
+            if stats is None:
+                draw.text((mid, floor - 45), "Нет данных", font=small, fill="#42526b", anchor="mm")
+            else:
 
-    # Заголовок и легенда
-    if len(cats) > 1:
-        title = f"Гистограмма: {comp.name}"
-    else:
-        title = f"Гистограмма: {comp.name} ({cats[0]})"
-    draw.text((width // 2, 16), title, fill="black", anchor="ma", font=font_title)
-    legend_x = margin_left
-    for key in ("artistry", "technique", "total"):
-        draw.rectangle([legend_x, 44, legend_x + 14, 56], fill=colors[key], outline="black")
-        draw.text((legend_x + 20, 44), labels[key], fill="black", font=font_small)
-        legend_x += 200
-    draw.line([legend_x, 50, legend_x + 22, 50], fill=(0, 160, 0), width=3)
-    draw.text((legend_x + 28, 44), "макс", fill="black", font=font_small)
-    draw.line([legend_x + 90, 50, legend_x + 112, 50], fill=(220, 0, 0), width=3)
-    draw.text((legend_x + 118, 44), "мин", fill="black", font=font_small)
-    draw.line([legend_x + 170, 50, legend_x + 192, 50], fill=(240, 190, 0), width=3)
-    draw.text((legend_x + 198, 44), "медиана", fill="black", font=font_small)
+                def height_at(value):
+                    return floor - (floor - ceiling) * value / limit
 
-    # Шкала Y
-    step = scale_max / 5
-    for i in range(6):
-        value = i * step
-        draw.text(
-            (margin_left - 8, y_of(value)),
-            f"{value:.1f}",
-            fill="black",
-            anchor="rm",
-            font=font_small,
-        )
-
-    buffer = io.BytesIO()
-    image.save(buffer, format="PNG")
+                draw.rectangle(
+                    (mid - 30, height_at(stats["mean"]), mid + 30, floor), fill="#3466b1"
+                )
+                for tick, (key, color) in enumerate(markers.items()):
+                    y = height_at(stats[key])
+                    draw.line(
+                        (mid - 30 + 21 * tick, y, mid - 12 + 21 * tick, y), fill=color, width=3
+                    )
+                draw.text(
+                    (mid, floor + 7),
+                    f"{stats['mean']:.2f}",
+                    font=small,
+                    fill="#182236",
+                    anchor="mt",
+                )
+            caption = point["category"] if data["mode"] == "categories" else point["indicator"]
+            wrapped = "\n".join(textwrap.wrap(caption, width=max(14, int(slot / 8))))
+            draw.multiline_text(
+                (mid, floor + 28), wrapped, font=small, fill="#182236", anchor="ma", align="center"
+            )
+    draw.text((55, 696), "Среднее — высота столбца", font=normal, fill="#3466b1")
+    for index, (caption, color) in enumerate(
+        zip(("Минимум", "Медиана", "Максимум"), markers.values())
+    ):
+        draw.text((305 + 125 * index, 696), caption, font=normal, fill=color)
+    output = io.BytesIO()
+    image.save(output, format="PNG")
     return Response(
-        content=buffer.getvalue(),
+        output.getvalue(),
         media_type="image/png",
-        headers={"Content-Disposition": f'attachment; filename="chart_{competition_id}.png"'},
+        headers={"Content-Disposition": f'inline; filename="chart_{competition_id}.png"'},
     )
 
-
-# --------------------------------- PDF ---------------------------------------
 
 _FONT_CANDIDATES = (
     "C:/Windows/Fonts/arial.ttf",
@@ -404,104 +363,187 @@ def _register_font() -> tuple[str | None, str | None]:
     return regular, bold
 
 
-@router.get("/protocol.pdf", summary="PDF-протокол соревнования (детерминированный)")
+def _protocol(db: Session, comp: Competition) -> bytes:
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfgen import canvas
+
+    criteria = competition_criteria(comp)
+    result_rows = final_results(db, comp)
+    output = io.BytesIO()
+    pdf = canvas.Canvas(output, pagesize=A4, invariant=1)
+    width, height = A4
+    font, bold = _register_font()
+    font = font or "Helvetica"
+    y = height - 42
+
+    def line(label: str, size: int = 10, heading: bool = False):
+        nonlocal y
+        for element in textwrap.wrap(label, width=95 if size < 12 else 70) or [""]:
+            if y < 50:
+                pdf.showPage()
+                y = height - 42
+            pdf.setFont((bold or font) if heading else font, size)
+            pdf.drawString(38, y, element)
+            y -= size + 4
+
+    line("ПРОТОКОЛ", 18, True)
+    line(f"Соревнование №{comp.id} «{comp.name}»", 14, True)
+    line(f"Даты: {comp.dates}. Место: {comp.place}.")
+    line(f"Часовой пояс: {datetime.now().astimezone().tzname()}")
+    line("Критерии", 12, True)
+    for index, criterion in enumerate(criteria, 1):
+        line(f"{index}. {criterion['name']}")
+    for category in Category:
+        rows = sort_results(
+            [row for row in result_rows if row.participant.category == category.value],
+            "competition_score",
+        )
+        if not rows:
+            continue
+        line(category.value, 12, True)
+        line("Баллы приведены в порядке критериев, последнее значение — соревновательный балл.")
+        for index, row in enumerate(rows, 1):
+            line(f"{index}. {fio_display(row.participant)}")
+            grades = [row.criteria_scores[c["id"]] for c in criteria] + [row.competition_score]
+            line("     " + "   |   ".join("—" if v is None else f"{v:.2f}" for v in grades))
+        best = rows[0].competition_score
+        if best is not None:
+            names = [fio_display(row.participant) for row in rows if row.competition_score == best]
+            line(f"Победители ({best:.2f}): " + ", ".join(names), heading=True)
+    line("Судьи", 12, True)
+    for judge in comp_judge_users(db, comp.id):
+        line(f"{judge.full_name} ({judge.email})")
+        line("Подпись _____________   Расшифровка _____________________   Дата _____________")
+    pdf.save()
+    return output.getvalue()
+
+
+@router.get("/protocol.pdf", response_class=Response)
 def protocol_pdf(
     competition_id: int,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    from reportlab.lib.pagesizes import A4
-    from reportlab.pdfgen import canvas as pdf_canvas
-
     comp = _require_finished(db, competition_id, user)
-    rows = final_rows(db, competition_id)
-
-    buffer = io.BytesIO()
-    # invariant=1 — детерминированный вывод: повторная генерация идентична (ТЗ)
-    pdf = pdf_canvas.Canvas(buffer, pagesize=A4, invariant=1)
-    width, height = A4
-    font, font_bold = _register_font()
-    font_name = font or "Helvetica"
-
-    y = height - 50
-
-    def ensure_space(needed: float) -> None:
-        nonlocal y
-        if y - needed < 60:
-            pdf.showPage()
-            y = height - 50
-
-    def text(x: float, yy: float, s: str, size: int = 10, bold: bool = False) -> None:
-        name = font_bold if (bold and font_bold) else font_name
-        pdf.setFont(name, size)
-        pdf.drawString(x, yy, s)
-
-    text(width / 2, y, "ПРОТОКОЛ", 18, bold=True)
-    y -= 26
-    text(width / 2, y, comp.name, 14, bold=True)
-    y -= 18
-    text(width / 2, y, f"Даты: {comp.dates}    Место: {comp.place}", 10)
-    y -= 24
-
-    # Участники по категориям, отсортированы по невозрастанию соревновательного балла
-    by_cat: dict[str, list[FinalRow]] = {}
-    for r in rows:
-        by_cat.setdefault(r.participant.category, []).append(r)
-
-    for cat in sorted(by_cat):
-        cat_rows = sorted(
-            by_cat[cat],
-            key=lambda r: r.competition_score if r.competition_score is not None else -1,
-            reverse=True,
-        )
-        ensure_space(60)
-        text(50, y, f"Категория: {cat}", 12, bold=True)
-        y -= 18
-        text(50, y, "№", 9, bold=True)
-        text(80, y, "ФИО участника", 9, bold=True)
-        text(280, y, "Артистичность", 9, bold=True)
-        text(380, y, "Техника", 9, bold=True)
-        text(470, y, "Соревнов. балл", 9, bold=True)
-        y -= 14
-        for i, r in enumerate(cat_rows, 1):
-            ensure_space(20)
-            text(50, y, str(i), 9)
-            text(80, y, fio_display(r.participant), 9)
-            text(280, y, "—" if r.artistry is None else f"{r.artistry:.2f}", 9)
-            text(380, y, "—" if r.technique is None else f"{r.technique:.2f}", 9)
-            text(470, y, "—" if r.competition_score is None else f"{r.competition_score:.2f}", 9)
-            y -= 14
-        y -= 6
-
-    # Победители: наивысший балл в своей категории (при равенстве — все)
-    y -= 10
-    ensure_space(60)
-    text(50, y, "Победители", 12, bold=True)
-    y -= 16
-    for cat in sorted(by_cat):
-        cat_rows = [r for r in by_cat[cat] if r.competition_score is not None]
-        if not cat_rows:
-            continue
-        best = max(r.competition_score for r in cat_rows)
-        winners = [fio_display(r.participant) for r in cat_rows if r.competition_score == best]
-        ensure_space(18)
-        text(50, y, f"{cat}: {', '.join(winners)} — {best:.2f}", 10)
-        y -= 14
-
-    # Судьи с местом для подписи (ТЗ)
-    y -= 16
-    ensure_space(80)
-    text(50, y, "Судьи", 12, bold=True)
-    y -= 16
-    for j in comp_judge_users(db, competition_id):
-        ensure_space(22)
-        text(50, y, f"{j.full_name} ({j.email})", 10)
-        text(330, y, "Подпись ____________  Расшифровка ____________  Дата ____________", 9)
-        y -= 18
-
-    pdf.save()
     return Response(
-        content=buffer.getvalue(),
+        _protocol(db, comp),
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="protocol_{competition_id}.pdf"'},
     )
+
+
+def _job_status(db: Session, job: ProtocolJob) -> dict:
+    items = db.scalars(select(EmailOutbox).where(EmailOutbox.protocol_job_id == job.id))
+    return {
+        "id": job.id,
+        "recipients": [{"address": item.to_email, "status": item.status} for item in items],
+    }
+
+
+@router.get("/protocol/recipients")
+def sent_recipients(
+    competition_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    comp = _require_finished(db, competition_id, user)
+    return list(
+        db.scalars(
+            select(EmailOutbox.to_email)
+            .join(ProtocolJob)
+            .where(ProtocolJob.competition_id == comp.id, EmailOutbox.status == "sent")
+            .distinct()
+            .order_by(EmailOutbox.to_email)
+        )
+    )
+
+
+@router.get("/protocol/requests/{job_id}")
+def protocol_status(
+    competition_id: int,
+    job_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_finished(db, competition_id, user)
+    job = db.get(ProtocolJob, job_id)
+    if job is None or job.competition_id != competition_id or job.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Заявка не найдена")
+    return _job_status(db, job)
+
+
+@router.post("/protocol/requests", status_code=202)
+def share_protocol(
+    competition_id: int,
+    data: ProtocolShareIn,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    lock_for_write(db)
+    comp = _require_finished(db, competition_id, user)
+    action = Action(db, request, user.id, data.model_dump())
+    if (previous := action.previous()) is not None:
+        return _job_status(db, db.get(ProtocolJob, previous["id"]))
+    if not settings.SMTP_ENABLED:
+        raise HTTPException(status_code=503, detail="Почтовая отправка не настроена")
+    now = utcnow()
+    daily = timedelta(days=1)
+    recent = timedelta(minutes=10)
+    day_jobs = list(
+        db.scalars(
+            select(ProtocolJob)
+            .where(
+                ProtocolJob.user_id == user.id,
+                ProtocolJob.created_at > now - daily,
+            )
+            .order_by(ProtocolJob.created_at)
+        )
+    )
+    short_jobs = [job for job in day_jobs if job.created_at > now - recent]
+    if len(short_jobs) >= 2:
+        seconds = max(1, int((short_jobs[-2].created_at + recent - now).total_seconds()) + 1)
+        raise HTTPException(
+            status_code=429,
+            detail=f"Повторите отправку через {seconds} сек.",
+            headers={"Retry-After": str(seconds)},
+        )
+    available = 200 - sum(job.address_count for job in day_jobs)
+    if len(data.addresses) > available:
+        raise HTTPException(
+            status_code=429, detail=f"Доступно адресов за сутки: {max(0, available)}"
+        )
+    job = ProtocolJob(
+        competition_id=comp.id,
+        user_id=user.id,
+        address_count=len(data.addresses),
+        created_at=now,
+        pdf=_protocol(db, comp),
+    )
+    db.add(job)
+    db.flush()
+    body = f"Судья {user.full_name} делится протоколом соревнования «{comp.name}»."
+    if data.comment.strip():
+        body += f"\n\nКомментарий отправителя:\n{data.comment.strip()}"
+    for address in dict.fromkeys(data.addresses):
+        db.add(
+            EmailOutbox(
+                to_email=address,
+                subject="Протокол соревнования",
+                body=body,
+                protocol_job_id=job.id,
+            )
+        )
+    audit(
+        db,
+        request,
+        user,
+        "judge",
+        "share_protocol",
+        "competition",
+        comp.id,
+        new_value={"addresses": data.addresses, "job": job.id},
+    )
+    action.store({"id": job.id})
+    db.commit()
+    return _job_status(db, job)

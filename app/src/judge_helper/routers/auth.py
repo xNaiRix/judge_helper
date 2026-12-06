@@ -1,35 +1,40 @@
 """Авторизация: регистрация с подтверждением email, JWT-вход, refresh/logout,
-восстановление пароля (24 ч, завершает все сессии), Google OAuth (feature flag),
+восстановление пароля (24 ч, завершает все сессии),
 ограничение неудачных попыток входа (5 за 15 минут)."""
 
 from __future__ import annotations
 
 from datetime import timedelta
+from urllib.parse import urlencode
 
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..database import lock_for_write
 from ..deps import get_current_user, get_db
 from ..middleware import LoginThrottler
 from ..models import AuthToken, RevokedToken, User, utcnow
 from ..schemas import (
+    ChangePasswordIn,
     ConfirmEmailIn,
     ForgotPasswordIn,
     ForgotPasswordOut,
-    GoogleUrlOut,
     LoginIn,
     LoginOut,
     LogoutIn,
+    ProfileUpdateIn,
     RefreshIn,
     RefreshOut,
     RegisterIn,
     RegisterOut,
+    ResendConfirmationIn,
     ResetPasswordIn,
     UserOut,
 )
 from ..security import (
+    PASSWORD_PREFIX,
     create_access_token,
     create_refresh_token,
     decode_token,
@@ -37,7 +42,7 @@ from ..security import (
     random_token,
     verify_password,
 )
-from ..services import audit, send_email
+from ..services import anonymize_user, audit, send_email
 from ..settings import settings
 
 router = APIRouter(prefix="/auth", tags=["Авторизация"])
@@ -58,6 +63,26 @@ def _get_user_by_email(db: Session, email: str) -> User | None:
     return db.execute(select(User).where(User.email == email.strip().lower())).scalar_one_or_none()
 
 
+def _confirmation_lifetime(user: User) -> bool:
+    return utcnow() < user.created_at + timedelta(days=3)
+
+
+def _send_confirmation(db: Session, user: User) -> str:
+    token = random_token()
+    user.confirmation_attempts += 1
+    db.add(
+        AuthToken(
+            user_id=user.id,
+            type="confirm",
+            token=token,
+            expires_at=min(utcnow() + timedelta(hours=24), user.created_at + timedelta(days=3)),
+        )
+    )
+    link = settings.APP_PUBLIC_URL + "/#" + urlencode({"confirm": token})
+    send_email(db, user.email, "Подтверждение электронной почты", f"Подтвердите адрес: {link}")
+    return token
+
+
 # ------------------------------ Регистрация --------------------------------
 
 
@@ -68,6 +93,7 @@ def _get_user_by_email(db: Session, email: str) -> User | None:
     summary="Регистрация судьи (с подтверждением email)",
 )
 def register(data: RegisterIn, request: Request, db: Session = Depends(get_db)):
+    lock_for_write(db)
     if _get_user_by_email(db, data.email) is not None:
         raise HTTPException(
             status_code=409,
@@ -83,22 +109,7 @@ def register(data: RegisterIn, request: Request, db: Session = Depends(get_db)):
     db.add(user)
     db.flush()
 
-    # Письмо с ссылкой подтверждения (срок — 24 часа)
-    token = random_token()
-    db.add(
-        AuthToken(
-            user_id=user.id,
-            type="confirm",
-            token=token,
-            expires_at=utcnow() + timedelta(hours=24),
-        )
-    )
-    send_email(
-        db,
-        user.email,
-        "Подтверждение email",
-        f"Для подтверждения email перейдите по ссылке и введите токен: {token}",
-    )
+    token = _send_confirmation(db, user)
     audit(db, request, user, "judge", "create", "user", user.id, new_value={"email": user.email})
     db.commit()
     db.refresh(user)
@@ -112,21 +123,54 @@ def register(data: RegisterIn, request: Request, db: Session = Depends(get_db)):
 
 @router.post("/confirm-email", summary="Подтверждение email по токену из письма")
 def confirm_email(data: ConfirmEmailIn, db: Session = Depends(get_db)):
+    lock_for_write(db)
     auth_token = db.execute(
         select(AuthToken).where(AuthToken.token == data.token, AuthToken.type == "confirm")
     ).scalar_one_or_none()
     if auth_token is None or auth_token.used:
         raise HTTPException(status_code=400, detail="Неверный токен подтверждения")
-    if auth_token.expires_at < utcnow():
+    if auth_token.expires_at <= utcnow():
         raise HTTPException(status_code=410, detail="Срок действия ссылки истёк")
 
     user = db.get(User, auth_token.user_id)
     if user is None:
         raise HTTPException(status_code=400, detail="Пользователь не найден")
+    if not _confirmation_lifetime(user):
+        raise HTTPException(status_code=410, detail="Срок подтверждения учётной записи истёк")
     user.email_confirmed = True
     auth_token.used = True
     db.commit()
     return {"status": "confirmed"}
+
+
+@router.post("/resend-confirmation", response_model=RegisterOut, summary="Отправить новую ссылку")
+def resend_confirmation(data: ResendConfirmationIn, db: Session = Depends(get_db)):
+    lock_for_write(db)
+    user = _get_user_by_email(db, data.email)
+    if user is None or not verify_password(data.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="Неверный email или пароль")
+    if user.email_confirmed:
+        raise HTTPException(status_code=409, detail="Адрес уже подтверждён")
+    if not _confirmation_lifetime(user) or user.confirmation_attempts >= 3:
+        raise HTTPException(status_code=410, detail="Возможности подтверждения исчерпаны")
+    if db.scalar(
+        select(AuthToken.id)
+        .where(
+            AuthToken.user_id == user.id,
+            AuthToken.type == "confirm",
+            AuthToken.used.is_(False),
+            AuthToken.expires_at > utcnow(),
+        )
+        .limit(1)
+    ):
+        raise HTTPException(status_code=409, detail="Действующая ссылка уже отправлена")
+    token = _send_confirmation(db, user)
+    db.commit()
+    return RegisterOut(
+        user=UserOut.model_validate(user),
+        confirmation_token=token if settings.ECHO_EMAIL_TOKENS else None,
+        message="Отправлена новая ссылка для подтверждения адреса.",
+    )
 
 
 # ---------------------------------- Вход -----------------------------------
@@ -156,6 +200,15 @@ def login(data: LoginIn, request: Request, db: Session = Depends(get_db)):
             detail="Email не подтверждён — проверьте письмо и подтвердите регистрацию",
         )
 
+    if not user.password_hash.startswith(PASSWORD_PREFIX):
+        previous_hash = user.password_hash
+        password_hash = hash_password(data.password)
+        lock_for_write(db)
+        if user.password_hash != previous_hash:
+            raise HTTPException(status_code=401, detail="Неверный email или пароль")
+        user.password_hash = password_hash
+    user.last_active_at = utcnow()
+    db.commit()
     return LoginOut(user=UserOut.model_validate(user), **_issue_tokens(user))
 
 
@@ -164,6 +217,7 @@ def login(data: LoginIn, request: Request, db: Session = Depends(get_db)):
 
 @router.post("/refresh", response_model=RefreshOut, summary="Обновление access-токена")
 def refresh(data: RefreshIn, request: Request, db: Session = Depends(get_db)):
+    lock_for_write(db)
     try:
         payload = decode_token(data.refresh_token, settings.SECRET_KEY, expected_type="refresh")
     except jwt.PyJWTError:
@@ -208,12 +262,15 @@ def logout(
     if data.refresh_token:
         try:
             rp = decode_token(data.refresh_token, settings.SECRET_KEY, expected_type="refresh")
-            db.add(
-                RevokedToken(
-                    jti=rp["jti"],
-                    expires_at=utcnow() + timedelta(days=settings.REFRESH_TOKEN_TTL_DAYS),
+            if int(rp["sub"]) == user.id and not db.scalar(
+                select(RevokedToken.id).where(RevokedToken.jti == rp["jti"])
+            ):
+                db.add(
+                    RevokedToken(
+                        jti=rp["jti"],
+                        expires_at=utcnow() + timedelta(days=settings.REFRESH_TOKEN_TTL_DAYS),
+                    )
                 )
-            )
         except jwt.PyJWTError:
             pass
     db.commit()
@@ -245,7 +302,8 @@ def forgot_password(data: ForgotPasswordIn, request: Request, db: Session = Depe
             db,
             user.email,
             "Сброс пароля",
-            f"Ссылка действует 24 часа. Токен сброса: {reset_token}",
+            f"Ссылка действует 24 часа: {settings.APP_PUBLIC_URL}/#"
+            + urlencode({"reset": reset_token}),
         )
         audit(
             db,
@@ -265,12 +323,13 @@ def forgot_password(data: ForgotPasswordIn, request: Request, db: Session = Depe
 
 @router.post("/reset-password", summary="Сброс пароля по токену (завершает все сессии)")
 def reset_password(data: ResetPasswordIn, request: Request, db: Session = Depends(get_db)):
+    lock_for_write(db)
     auth_token = db.execute(
         select(AuthToken).where(AuthToken.token == data.token, AuthToken.type == "reset")
     ).scalar_one_or_none()
     if auth_token is None or auth_token.used:
         raise HTTPException(status_code=400, detail="Неверный токен сброса")
-    if auth_token.expires_at < utcnow():
+    if auth_token.expires_at <= utcnow():
         raise HTTPException(status_code=410, detail="Срок действия ссылки истёк")
 
     user = db.get(User, auth_token.user_id)
@@ -281,6 +340,9 @@ def reset_password(data: ResetPasswordIn, request: Request, db: Session = Depend
     # Все активные сессии завершаются (ТЗ)
     user.token_version += 1
     auth_token.used = True
+    db.query(AuthToken).filter(
+        AuthToken.user_id == user.id, AuthToken.type == "reset", AuthToken.id != auth_token.id
+    ).update({AuthToken.used: True}, synchronize_session=False)
     audit(
         db,
         request,
@@ -295,47 +357,79 @@ def reset_password(data: ResetPasswordIn, request: Request, db: Session = Depend
     return {"status": "password_changed", "sessions_terminated": True}
 
 
-# ------------------------------ Google OAuth --------------------------------
-
-
-@router.get(
-    "/google/url",
-    response_model=GoogleUrlOut,
-    summary="Ссылка Google OAuth (feature flag: GOOGLE_OAUTH_ENABLED)",
-)
-def google_url():
-    # Флаг выключен — эндпоинт недоступен (ТЗ: 404/403 без релиза приложения)
-    if not settings.GOOGLE_OAUTH_ENABLED:
-        raise HTTPException(status_code=404, detail="Google OAuth отключён конфигурацией")
-    if not settings.GOOGLE_CLIENT_ID:
-        raise HTTPException(
-            status_code=501,
-            detail="Google OAuth включён, но GOOGLE_CLIENT_ID не настроен",
-        )
-    redirect = settings.GOOGLE_REDIRECT_URI or "urn:ietf:wg:oauth:2.0:oob"
-    url = (
-        "https://accounts.google.com/o/oauth2/v2/auth"
-        f"?client_id={settings.GOOGLE_CLIENT_ID}"
-        "&response_type=code"
-        "&scope=openid%20email%20profile"
-        f"&redirect_uri={redirect}"
-    )
-    return GoogleUrlOut(url=url, message="Передайте код авторизации в /auth/google/callback")
-
-
-@router.post("/google/callback", summary="Обмен кода Google OAuth (требует настройки клиента)")
-def google_callback():
-    if not settings.GOOGLE_OAUTH_ENABLED:
-        raise HTTPException(status_code=404, detail="Google OAuth отключён конфигурацией")
-    raise HTTPException(
-        status_code=501,
-        detail="Обмен кода требует настроенного Google-клиента и секретов на сервере",
-    )
-
-
 # ---------------------------------- Профиль ---------------------------------
 
 
 @router.get("/me", response_model=UserOut, summary="Текущий пользователь")
 def me(user=Depends(get_current_user)):
     return UserOut.model_validate(user)
+
+
+@router.patch("/me", response_model=UserOut, summary="Изменить имя в профиле")
+def update_profile(
+    data: ProfileUpdateIn,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    lock_for_write(db)
+    previous = user.full_name
+    user.full_name = data.full_name
+    if previous != data.full_name:
+        audit(
+            db,
+            request,
+            user,
+            "judge",
+            "update",
+            "user",
+            user.id,
+            old_value={"full_name": previous},
+            new_value={"full_name": user.full_name},
+        )
+    db.commit()
+    return UserOut.model_validate(user)
+
+
+@router.delete("/me", status_code=204, summary="Удалить персональные данные профиля")
+def delete_profile(
+    data: ResendConfirmationIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    lock_for_write(db)
+    if data.email.strip().lower() != user.email or not verify_password(
+        data.password, user.password_hash
+    ):
+        raise HTTPException(status_code=422, detail="Проверьте адрес и пароль")
+    anonymize_user(db, user)
+    db.commit()
+
+
+@router.post("/change-password", response_model=LoginOut, summary="Сменить пароль из профиля")
+def change_password(
+    data: ChangePasswordIn,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    lock_for_write(db)
+    if not verify_password(data.current_password, user.password_hash):
+        raise HTTPException(status_code=422, detail="Текущий пароль неверен")
+    user.password_hash = hash_password(data.new_password)
+    user.token_version += 1
+    db.query(AuthToken).filter(AuthToken.user_id == user.id, AuthToken.type == "reset").update(
+        {AuthToken.used: True}, synchronize_session=False
+    )
+    audit(
+        db,
+        request,
+        user,
+        "judge",
+        "update",
+        "user",
+        user.id,
+        new_value={"action": "password_changed"},
+    )
+    db.commit()
+    return LoginOut(user=UserOut.model_validate(user), **_issue_tokens(user))

@@ -8,6 +8,7 @@ from judge_helper.models import Invite, utcnow
 from tests.conftest import (
     accept_invite,
     add_judge,
+    add_participant,
     auth,
     create_competition,
     invite_judge,
@@ -234,6 +235,7 @@ class TestInvites:
         invite_id = invite_judge(
             client, users["admin"]["token"], users["judge"]["user"]["email"], competition["id"]
         )
+        add_participant(client, users["admin"]["token"], competition["id"])
         start_competition(client, users["admin"]["token"], competition["id"])
         r = client.post(
             f"/competitions/{competition['id']}/invites/{invite_id}/accept",

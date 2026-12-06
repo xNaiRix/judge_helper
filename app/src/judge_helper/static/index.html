@@ -26,6 +26,11 @@
   tr.clickable { cursor: pointer; }
   tr.clickable:hover { background: #eef3fa; }
   input, select, button { font: inherit; }
+  input, select, textarea { max-width: 100%; }
+  :focus-visible { outline: 3px solid #0d47a1; outline-offset: 2px; }
+  .table-scroll { overflow-x: auto; max-width: 100%; }
+  dialog { max-width: min(42rem, 96vw); max-height: 85vh; overflow: auto; }
+  header { flex-wrap: wrap; }
   input, select { padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
   input[type=number] { width: 70px; }
   button { padding: 8px 16px; border: 0; border-radius: 6px; background: var(--primary); color: #fff; cursor: pointer; }
@@ -59,7 +64,7 @@
 <header>
   <h1>Помощник судьи</h1>
   <span class="user" id="current-user"></span>
-  <button class="small bell" id="btn-notifications" hidden>🔔<span class="count" id="notif-count" hidden>0</span></button>
+  <button class="small bell" id="btn-notifications" aria-label="Уведомления" hidden>🔔<span class="count" id="notif-count" hidden>0</span></button>
   <button class="small" id="btn-settings" hidden>⚙ Настройки</button>
   <button class="small" id="btn-logout" hidden>Выйти</button>
 </header>
@@ -79,6 +84,7 @@
         <button type="submit" style="width:100%">Войти</button>
         <p class="hint" style="text-align:center;margin-bottom:0;">
           <a href="#" id="link-forgot">Забыли пароль?</a>
+          · <a href="#" id="link-resend">Отправить ссылку подтверждения повторно</a>
         </p>
       </form>
       <form id="form-register" hidden>
@@ -87,7 +93,7 @@
         <p><label>Пароль (мин. 6 символов)</label><input id="reg-password" type="password" required minlength="6" style="width:100%"></p>
         <p style="display:flex;gap:8px;align-items:flex-start;">
           <input id="reg-adult" type="checkbox" required style="margin-top:3px;">
-          <span class="hint">Подтверждаю, что я совершеннолетний (18+).<br>Обязательно для регистрации судьи.</span>
+          <label class="hint" for="reg-adult">Подтверждаю, что я совершеннолетний (18+).</label>
         </p>
         <button type="submit" style="width:100%">Зарегистрироваться</button>
         <p class="hint">После регистрации нужно подтвердить email. В демо-режиме подтверждение выполняется автоматически.</p>
@@ -114,7 +120,10 @@
       <h2>Создать соревнование</h2>
       <form class="inline" id="form-create-competition">
         <div><label>Название</label><input id="comp-name" required></div>
-        <div><label>Даты (ДД.ММ.ГГГГ)</label><input id="comp-dates" placeholder="20.12.2026" required></div>
+        <fieldset><legend>Даты соревнования</legend>
+          <div id="comp-dates"></div>
+          <button type="button" class="secondary small" id="btn-add-date">Добавить дату или период</button>
+        </fieldset>
         <div><label>Место</label><input id="comp-place" required></div>
         <button type="submit">Создать</button>
       </form>
@@ -135,10 +144,24 @@
       <h3>Судьи</h3>
       <table><tbody id="judges-tbody"></tbody></table>
       <form class="inline" id="form-invite" style="margin-top:12px;">
-        <div><label>Пригласить судью (email)</label><input id="invite-email" type="email" required></div>
+        <div><label for="invite-search">Поиск судьи по ФИО</label><input id="invite-search">
+          <button type="button" class="secondary small" id="btn-find-judge">Найти</button>
+          <div id="judge-choices"></div>
+        </div>
+        <div><label for="invite-email">Адрес электронной почты</label><input id="invite-email" type="email" required></div>
         <button type="submit">Пригласить</button>
       </form>
       <p class="hint">Приглашение действует 1 неделю и принимается судьёй под своим аккаунтом с этим email.</p>
+      <div id="invite-pending"></div>
+    </div>
+
+    <div class="card" id="card-criteria">
+      <h3>Критерии оценивания</h3>
+      <div id="criteria-list"></div>
+      <div class="actions" id="criteria-actions">
+        <button type="button" class="secondary" id="btn-add-criterion">Добавить критерий</button>
+        <button type="button" id="btn-save-criteria">Сохранить критерии</button>
+      </div>
     </div>
 
     <div class="card" id="card-participants">
@@ -151,23 +174,33 @@
         <div><label>Фамилия</label><input id="p-last" required></div>
         <div><label>Имя</label><input id="p-first" required></div>
         <div><label>Отчество</label><input id="p-patronymic"></div>
+        <div><label for="p-comment">Комментарий</label><input id="p-comment" maxlength="1000"></div>
         <div><label>Категория</label>
           <select id="p-category">
             <option>Дети</option><option>Юниоры</option><option selected>Взрослые</option><option>Ветераны</option>
           </select>
         </div>
-        <button type="submit">Добавить</button>
+        <button type="submit" id="btn-save-participant">Добавить</button>
+        <button type="button" class="secondary" id="btn-cancel-participant" hidden>Отменить редактирование</button>
       </form>
       <p class="hint">Дубликаты ФИО запрещены (регистр, лишние пробелы и «ё»/«е» не различаются). Карточки можно менять только до начала соревнования.</p>
     </div>
 
     <div class="card" id="card-scoring" hidden>
       <h3>Выставление оценок</h3>
-      <p class="hint">Артистизм и техника — целые от 0 до 10. Повторное сохранение обновляет оценку.</p>
+      <p class="hint">По каждому критерию укажите целое число от 0 до 10.</p>
       <table>
-        <thead><tr><th>Участник</th><th>Артистизм</th><th>Техника</th><th>Комментарий</th><th></th></tr></thead>
+        <thead><tr id="scoring-head"></tr></thead>
         <tbody id="scoring-tbody"></tbody>
       </table>
+    </div>
+
+    <div class="card" id="card-my-scores" hidden>
+      <h3>Мои оценки</h3>
+      <label>Сортировка <select id="mine-sort"></select></label>
+      <label>Порядок <select id="mine-order"><option value="desc">По убыванию</option><option value="asc">По возрастанию</option></select></label>
+      <label>Категория <select id="mine-category"></select></label>
+      <table><thead><tr id="mine-head"></tr></thead><tbody id="mine-body"></tbody></table>
     </div>
 
     <div class="card" id="card-results" hidden>
@@ -176,8 +209,6 @@
         <label>Сортировка
           <select id="res-sort">
             <option value="competition_score">Соревновательный балл</option>
-            <option value="artistry_score">Итоговая артистичность</option>
-            <option value="technique_score">Итоговая техника</option>
           </select>
         </label>
         <label>Порядок
@@ -191,20 +222,43 @@
         </label>
       </div>
       <table>
-        <thead><tr><th>Участник</th><th>Категория</th><th>Артистизм</th><th>Техника</th><th>Соревновательный балл</th></tr></thead>
+        <thead><tr id="results-head"></tr></thead>
         <tbody id="results-tbody"></tbody>
       </table>
+      <h3>График результатов</h3>
+      <label>Режим <select id="chart-mode"><option value="categories">Сравнение категорий</option><option value="criteria">Сравнение критериев</option></select></label>
+      <label id="chart-criterion-label">Критерий <select id="chart-criterion"></select></label>
+      <label id="chart-category-label">Категория <select id="chart-category"></select></label>
+      <p><img id="chart-image" alt="График критериев и соревновательного балла" style="max-width:100%"></p>
       <div class="actions">
+        <button class="secondary" id="btn-finals">Скачать итоги (CSV)</button>
         <button class="secondary" id="btn-csv">⬇ Гистограмма (CSV)</button>
         <button class="secondary" id="btn-png">⬇ Гистограмма (PNG)</button>
         <button class="secondary" id="btn-pdf">⬇ Протокол (PDF)</button>
+        <button id="btn-share">Поделиться протоколом</button>
       </div>
+      <p id="sent-recipients" aria-live="polite"></p>
+      <dialog id="share-dialog">
+        <h3>Поделиться протоколом</h3>
+        <form id="share-form">
+          <label for="share-add-email">Добавить адрес</label>
+          <input type="email" id="share-add-email">
+          <button type="button" id="share-add" class="secondary">Добавить</button>
+          <ul id="share-addresses"></ul>
+          <label for="share-comment">Комментарий отправителя</label>
+          <textarea id="share-comment" maxlength="2000"></textarea>
+          <p>К письму будет приложен протокол этого соревнования.</p>
+          <p id="share-status" role="status"></p>
+          <button type="submit">Отправить</button>
+          <button type="button" id="share-close" class="secondary">Закрыть</button>
+        </form>
+      </dialog>
     </div>
 
     <div class="card" id="card-judges-stats" hidden>
       <h3>Статистика по судьям (для администратора)</h3>
       <table>
-        <thead><tr><th>Судья</th><th>Ср. артистизм</th><th>Ср. техника</th><th>Ср. итог</th><th></th></tr></thead>
+        <thead><tr id="judges-stats-head"></tr></thead>
         <tbody id="judges-stats-tbody"></tbody>
       </table>
     </div>
@@ -227,13 +281,26 @@
   <section id="view-settings" hidden>
     <div class="card" style="max-width:560px;">
       <h2>Настройки</h2>
+      <form id="form-profile">
+        <label for="profile-name">Фамилия, имя и отчество</label>
+        <input id="profile-name" required minlength="2" maxlength="255">
+        <button type="submit">Сохранить имя</button>
+      </form>
+      <form id="form-change-password">
+        <label for="profile-password">Текущий пароль</label>
+        <input id="profile-password" type="password" autocomplete="current-password" required>
+        <label for="profile-new-password">Новый пароль</label>
+        <input id="profile-new-password" type="password" autocomplete="new-password" required minlength="6" maxlength="128">
+        <button type="submit">Сменить пароль</button>
+      </form>
+      <p><button class="danger" id="btn-remove-profile">Удалить персональные данные</button></p>
       <p style="display:flex;gap:8px;align-items:flex-start;">
         <input id="set-notifications" type="checkbox" style="margin-top:3px;">
-        <span>Push-уведомления<br><span class="hint">Приглашения, изменение статусов соревнований, удаление из соревнования и т.д.</span></span>
+        <label for="set-notifications">Уведомления браузера, в том числе при закрытой вкладке</label>
       </p>
       <p style="display:flex;gap:8px;align-items:flex-start;">
         <input id="set-email" type="checkbox" style="margin-top:3px;">
-        <span>Дублировать уведомления на email<br><span class="hint">Письма уходят на адрес вашей учётной записи.</span></span>
+        <label for="set-email">Дублировать уведомления на адрес моей учётной записи</label>
       </p>
       <div class="actions">
         <button id="btn-save-settings">Сохранить</button>
@@ -242,658 +309,11 @@
     </div>
   </section>
 
-  <div id="global-error"></div>
+  <div id="global-error" role="alert"></div>
 </main>
 
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status"></div>
 
-<script>
-"use strict";
-
-let accessToken = localStorage.getItem("accessToken") || "";
-let refreshToken = localStorage.getItem("refreshToken") || "";
-let user = JSON.parse(localStorage.getItem("user") || "null");
-let currentComp = null;   // детали открытого соревнования
-let participants = [];
-let previousView = "view-list";
-
-const $ = (id) => document.getElementById(id);
-
-const STATUS_LABEL = { planned: "Не начато", started: "Начато", finished: "Завершено" };
-
-// ---------- API (JWT + авто-refresh) ----------
-
-async function api(path, options = {}, retry = true) {
-  const opts = { headers: { "Content-Type": "application/json" }, ...options };
-  if (accessToken) opts.headers["Authorization"] = "Bearer " + accessToken;
-  if (opts.body && typeof opts.body !== "string") opts.body = JSON.stringify(opts.body);
-  const resp = await fetch(path, opts);
-  if (resp.status === 204) return null;
-  let data = null;
-  try { data = await resp.json(); } catch (e) { /* пустой ответ */ }
-  if (!resp.ok) {
-    // access истёк — пробуем обновить и повторить один раз
-    if (resp.status === 401 && retry && refreshToken) {
-      const ok = await tryRefresh();
-      if (ok) return api(path, options, false);
-    }
-    const detail = data && data.detail;
-    const msg = typeof detail === "string"
-      ? detail
-      : (detail && detail.message ? detail.message + (detail.participants ? ": " + detail.participants.join(", ") : "")
-         : "Ошибка " + resp.status);
-    throw new Error(msg);
-  }
-  return data;
-}
-
-async function tryRefresh() {
-  try {
-    const resp = await fetch("/auth/refresh", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refresh_token: refreshToken })
-    });
-    if (!resp.ok) return false;
-    const body = await resp.json();
-    accessToken = body.access_token;
-    refreshToken = body.refresh_token;
-    localStorage.setItem("accessToken", accessToken);
-    localStorage.setItem("refreshToken", refreshToken);
-    return true;
-  } catch (e) { return false; }
-}
-
-// ---------- Утилиты UI ----------
-
-function showError(text) {
-  $("global-error").innerHTML = text ? '<div class="error">' + escapeHtml(text) + "</div>" : "";
-}
-
-function toast(text) {
-  const t = $("toast");
-  t.textContent = text;
-  t.classList.add("show");
-  setTimeout(() => t.classList.remove("show"), 2500);
-}
-
-function escapeHtml(s) {
-  return String(s ?? "")
-    .replace(/&/g, "&" + "amp;")
-    .replace(/</g, "&" + "lt;")
-    .replace(/>/g, "&" + "gt;")
-    .replace(/"/g, "&" + "quot;")
-    .replace(/'/g, "&" + "#39;");
-}
-
-function show(view) {
-  for (const id of ["view-auth", "view-list", "view-comp", "view-notifications", "view-settings"]) {
-    $(id).hidden = id !== view;
-  }
-}
-
-function setAuthState(body) {
-  accessToken = body.access_token;
-  refreshToken = body.refresh_token;
-  user = body.user;
-  localStorage.setItem("accessToken", accessToken);
-  localStorage.setItem("refreshToken", refreshToken);
-  localStorage.setItem("user", JSON.stringify(user));
-  $("btn-logout").hidden = false;
-  $("btn-settings").hidden = false;
-  $("btn-notifications").hidden = false;
-  $("current-user").textContent = user.full_name + " (" + user.email + ")";
-}
-
-// ---------- Авторизация ----------
-
-function logout() {
-  if (accessToken) {
-    api("/auth/logout", { method: "POST", body: { refresh_token: refreshToken } }).catch(() => {});
-  }
-  accessToken = ""; refreshToken = ""; user = null;
-  localStorage.removeItem("accessToken");
-  localStorage.removeItem("refreshToken");
-  localStorage.removeItem("user");
-  $("btn-logout").hidden = true;
-  $("btn-settings").hidden = true;
-  $("btn-notifications").hidden = true;
-  $("current-user").textContent = "";
-  show("view-auth");
-}
-
-$("tab-login").onclick = () => {
-  $("tab-login").classList.remove("secondary");
-  $("tab-register").classList.add("secondary");
-  $("form-login").hidden = false; $("form-register").hidden = true;
-};
-$("tab-register").onclick = () => {
-  $("tab-register").classList.remove("secondary");
-  $("tab-login").classList.add("secondary");
-  $("form-register").hidden = false; $("form-login").hidden = true;
-};
-
-$("form-login").onsubmit = async (e) => {
-  e.preventDefault(); showError("");
-  try {
-    const body = await api("/auth/login", {
-      method: "POST",
-      body: { email: $("login-email").value.trim(), password: $("login-password").value }
-    });
-    setAuthState(body);
-    await loadCompetitions();
-  } catch (err) { showError(err.message); }
-};
-
-$("form-register").onsubmit = async (e) => {
-  e.preventDefault(); showError("");
-  const email = $("reg-email").value.trim();
-  const password = $("reg-password").value;
-  try {
-    const reg = await api("/auth/register", {
-      method: "POST",
-      body: {
-        email: email,
-        full_name: $("reg-name").value.trim(),
-        password: password,
-        adult: $("reg-adult").checked
-      }
-    });
-    if (reg.confirmation_token) {
-      // Демо-режим: подтверждение email токеном из «письма»
-      await api("/auth/confirm-email", { method: "POST", body: { token: reg.confirmation_token } });
-      toast("Email подтверждён (демо-режим)");
-    }
-    const body = await api("/auth/login", { method: "POST", body: { email: email, password: password } });
-    setAuthState(body);
-    await loadCompetitions();
-  } catch (err) { showError(err.message); }
-};
-
-$("link-forgot").onclick = async (e) => {
-  e.preventDefault(); showError("");
-  const email = prompt("Введите email для восстановления пароля:");
-  if (!email) return;
-  try {
-    const resp = await api("/auth/forgot-password", { method: "POST", body: { email: email.trim() } });
-    const resetToken = resp.reset_token;
-    if (!resetToken) {
-      toast("Если аккаунт существует, письмо отправлено");
-      return;
-    }
-    const newPassword = prompt("Демо-режим: введите новый пароль (мин. 6 символов):");
-    if (!newPassword) return;
-    await api("/auth/reset-password", {
-      method: "POST",
-      body: { token: resetToken, new_password: newPassword }
-    });
-    toast("Пароль изменён, все сессии завершены. Войдите заново.");
-  } catch (err) { showError(err.message); }
-};
-
-$("btn-logout").onclick = logout;
-
-// ---------- Список соревнований ----------
-
-async function loadCompetitions() {
-  show("view-list");
-  showError("");
-  try {
-    const comps = await api("/competitions");
-    const tbody = $("competitions-tbody");
-    tbody.innerHTML = "";
-    $("competitions-empty").hidden = comps.length > 0;
-    for (const c of comps) {
-      const tr = document.createElement("tr");
-      tr.className = "clickable";
-      tr.innerHTML =
-        "<td><b>" + escapeHtml(c.name) + "</b></td>" +
-        "<td>" + escapeHtml(c.dates) + "</td>" +
-        "<td>" + escapeHtml(c.place) + "</td>" +
-        '<td><span class="badge ' + c.status + '">' + STATUS_LABEL[c.status] + "</span></td>" +
-        "<td>" + (c.is_admin ? "Администратор" : "Судья") + "</td>";
-      tr.onclick = () => openCompetition(c.id);
-      tbody.appendChild(tr);
-    }
-    await loadInvitations();
-    refreshNotificationBadge();
-  } catch (err) {
-    if (String(err.message).includes("токен")) logout();
-    showError(err.message);
-  }
-}
-
-// ---------- Приглашения ----------
-
-async function loadInvitations() {
-  const items = await api("/invitations").catch(() => []);
-  const card = $("card-invitations");
-  const tbody = $("invitations-tbody");
-  card.hidden = items.length === 0;
-  tbody.innerHTML = "";
-  for (const inv of items) {
-    const tr = document.createElement("tr");
-    tr.innerHTML =
-      "<td><b>" + escapeHtml(inv.competition_name) + "</b>" +
-      "<br><span class='hint'>Даты: " + escapeHtml(inv.dates) +
-      " · Место: " + escapeHtml(inv.place) +
-      "<br>Администратор: " + escapeHtml(inv.admin_name) +
-      " (" + escapeHtml(inv.admin_email) + ")" +
-      " · ID соревнования: " + inv.competition_id +
-      "<br>Действует до: " + new Date(inv.expires_at + "Z").toLocaleString("ru-RU") +
-      "</span></td>" +
-      "<td><button class='small'>Принять</button> " +
-      "<button class='small secondary'>Отклонить</button></td>";
-    const buttons = tr.querySelectorAll("button");
-    buttons[0].onclick = () => respondInvitation(inv, "accept");
-    buttons[1].onclick = () => respondInvitation(inv, "decline");
-    tbody.appendChild(tr);
-  }
-}
-
-async function respondInvitation(inv, action) {
-  try {
-    await api("/competitions/" + inv.competition_id +
-              "/invites/" + inv.invite_id + "/" + action, { method: "POST" });
-    toast(action === "accept" ? "Приглашение принято" : "Приглашение отклонено");
-    await loadCompetitions();
-  } catch (err) { showError(err.message); }
-}
-
-$("form-create-competition").onsubmit = async (e) => {
-  e.preventDefault(); showError("");
-  try {
-    const comp = await api("/competitions", {
-      method: "POST",
-      body: {
-        name: $("comp-name").value.trim(),
-        dates: $("comp-dates").value.trim(),
-        place: $("comp-place").value.trim()
-      }
-    });
-    toast("Соревнование создано");
-    openCompetition(comp.id);
-  } catch (err) { showError(err.message); }
-};
-
-// ---------- Соревнование ----------
-
-async function openCompetition(id) {
-  show("view-comp");
-  showError("");
-  currentComp = await api("/competitions/" + id);
-  renderCompetition();
-}
-
-function renderCompetition() {
-  const c = currentComp;
-  const isAdmin = c.is_admin;
-
-  $("comp-title").innerHTML = escapeHtml(c.name) +
-    ' <span class="badge ' + c.status + '">' + STATUS_LABEL[c.status] + "</span>";
-  $("comp-meta").textContent =
-    "Даты: " + c.dates + " · Место: " + c.place + " · Роль: " + (isAdmin ? "администратор" : "судья");
-
-  const actions = $("comp-actions");
-  actions.innerHTML = "";
-  const addBtn = (text, cls, handler, confirmText) => {
-    const b = document.createElement("button");
-    b.textContent = text;
-    if (cls) b.className = cls;
-    b.onclick = async () => {
-      if (confirmText && !confirm(confirmText)) return;
-      try { await handler(); } catch (err) { showError(err.message); }
-    };
-    actions.appendChild(b);
-  };
-
-  if (isAdmin && c.status === "planned") {
-    addBtn("▶ Начать соревнование", "", async () => {
-      currentComp = await api("/competitions/" + c.id + "/start", { method: "POST" });
-      toast("Соревнование начато");
-      renderCompetition();
-    }, "Начать соревнование? После начала нельзя менять состав судей и участников, а приглашения истекут.");
-    addBtn("🗑 Удалить", "danger", async () => {
-      await api("/competitions/" + c.id, { method: "DELETE" });
-      toast("Соревнование удалено");
-      loadCompetitions();
-    }, "Удалить соревнование?");
-  }
-  if (isAdmin && c.status === "started") {
-    addBtn("🏁 Завершить", "", async () => {
-      const res = await api("/competitions/" + c.id + "/finish", { method: "POST" });
-      let html = "";
-      if (res.warnings && res.warnings.length) {
-        html = '<div class="error" style="background:#fff8e1;color:#7b5800;border-color:#ffe082;">' +
-          "<b>Предупреждение:</b><br>" + res.warnings.map(escapeHtml).join("<br>") + "</div>";
-      }
-      $("comp-finish-warn").innerHTML = html;
-      currentComp = await api("/competitions/" + c.id);
-      toast("Соревнование завершено");
-      renderCompetition();
-    }, "Завершить соревнование? После завершения оценки менять нельзя.");
-  }
-  if (isAdmin && c.status === "finished") {
-    addBtn("🗑 Удалить", "danger", async () => {
-      await api("/competitions/" + c.id, { method: "DELETE" });
-      toast("Соревнование удалено");
-      loadCompetitions();
-    }, "Удалить завершённое соревнование?");
-  }
-
-  // Судьи
-  const jt = $("judges-tbody");
-  jt.innerHTML = "";
-  for (const j of c.judges) {
-    const tr = document.createElement("tr");
-    const isCompAdmin = j.id === c.admin_id;
-    const canRemove = isAdmin && c.status === "planned" && !isCompAdmin && j.id !== user.id;
-    let html = "<td>" + escapeHtml(j.full_name) + " " + (isCompAdmin ? '<span class="hint">(администратор)</span>' : "") + "</td>" +
-      "<td>" + escapeHtml(j.email) + "</td>";
-    if (canRemove) html += '<td><button class="small danger">Удалить</button></td>';
-    tr.innerHTML = html;
-    if (canRemove) {
-      tr.querySelector("button").onclick = async () => {
-        try {
-          await api("/competitions/" + c.id + "/judges/" + j.id, { method: "DELETE" });
-          toast("Судья удалён из соревнования");
-          openCompetition(c.id);
-        } catch (err) { showError(err.message); }
-      };
-    }
-    jt.appendChild(tr);
-  }
-  $("form-invite").hidden = !(isAdmin && c.status === "planned");
-
-  renderParticipants();
-  $("card-scoring").hidden = c.status !== "started";
-  $("card-results").hidden = c.status !== "finished";
-  $("card-judges-stats").hidden = !(c.status === "finished" && isAdmin);
-  if (c.status === "started") renderScoring();
-  if (c.status === "finished") {
-    renderResults();
-    if (isAdmin) renderJudgesStats();
-  }
-}
-
-$("btn-back").onclick = () => loadCompetitions();
-
-$("form-invite").onsubmit = async (e) => {
-  e.preventDefault(); showError("");
-  try {
-    await api("/competitions/" + currentComp.id + "/invites", {
-      method: "POST",
-      body: { email: $("invite-email").value.trim() }
-    });
-    $("invite-email").value = "";
-    toast("Приглашение отправлено (действует 1 неделю)");
-  } catch (err) { showError(err.message); }
-};
-
-// ---------- Участники ----------
-
-async function renderParticipants() {
-  const c = currentComp;
-  const isAdmin = c.is_admin;
-  const editable = isAdmin && c.status === "planned";
-  participants = await api("/competitions/" + c.id + "/participants");
-
-  $("participants-actions-th").textContent = editable ? "Действия" : "";
-  const tbody = $("participants-tbody");
-  tbody.innerHTML = "";
-  for (const p of participants) {
-    const tr = document.createElement("tr");
-    const fio = [p.last_name, p.first_name, p.patronymic].filter(Boolean).join(" ");
-    let html = "<td>" + escapeHtml(fio) + "</td>" +
-      "<td>" + escapeHtml(p.category) + "</td>" +
-      "<td class='hint'>" + escapeHtml(p.comment) + "</td>";
-    if (editable) html += '<td><button class="small secondary">Удалить</button></td>';
-    tr.innerHTML = html;
-    if (editable) {
-      tr.querySelector("button").onclick = async () => {
-        if (!confirm("Удалить участника " + fio + "?")) return;
-        try {
-          await api("/competitions/" + c.id + "/participants/" + p.id, { method: "DELETE" });
-          renderParticipants();
-        } catch (err) { showError(err.message); }
-      };
-    }
-    tbody.appendChild(tr);
-  }
-  $("form-add-participant").hidden = !editable;
-}
-
-$("form-add-participant").onsubmit = async (e) => {
-  e.preventDefault(); showError("");
-  try {
-    await api("/competitions/" + currentComp.id + "/participants", {
-      method: "POST",
-      body: {
-        last_name: $("p-last").value.trim(),
-        first_name: $("p-first").value.trim(),
-        patronymic: $("p-patronymic").value.trim(),
-        category: $("p-category").value,
-        comment: ""
-      }
-    });
-    $("p-last").value = $("p-first").value = $("p-patronymic").value = "";
-    toast("Участник добавлен");
-    renderParticipants();
-  } catch (err) { showError(err.message); }
-};
-
-// ---------- Оценки ----------
-
-async function renderScoring() {
-  const c = currentComp;
-  const my = await api("/competitions/" + c.id + "/scores/my").catch(() => []);
-  const mineByPid = {};
-  for (const s of my) mineByPid[s.participant.id] = s;
-
-  const tbody = $("scoring-tbody");
-  tbody.innerHTML = "";
-  for (const p of participants) {
-    const existing = mineByPid[p.id];
-    const fio = [p.last_name, p.first_name, p.patronymic].filter(Boolean).join(" ");
-    const tr = document.createElement("tr");
-    tr.innerHTML =
-      "<td>" + escapeHtml(fio) + ' <span class="hint">(' + escapeHtml(p.category) + ")</span></td>" +
-      '<td><input type="number" min="0" max="10" step="1" value="' + (existing ? existing.artistry : "") + '"></td>' +
-      '<td><input type="number" min="0" max="10" step="1" value="' + (existing ? existing.technique : "") + '"></td>' +
-      '<td><input style="width:100%" value="' + escapeHtml(existing ? existing.comment : "") + '"></td>' +
-      '<td><button class="small">Сохранить</button></td>';
-    tr.querySelector("button").onclick = async () => {
-      const inputs = tr.querySelectorAll("input");
-      const art = inputs[0].value, tech = inputs[1].value, comment = inputs[2].value;
-      if (art === "" || tech === "") { showError("Заполните обе оценки (0–10)"); return; }
-      try {
-        await api("/competitions/" + c.id + "/scores/participants/" + p.id, {
-          method: "PUT",
-          body: { artistry: parseInt(art, 10), technique: parseInt(tech, 10), comment: comment }
-        });
-        toast("Оценка сохранена: " + fio);
-        showError("");
-      } catch (err) { showError(err.message); }
-    };
-    tbody.appendChild(tr);
-  }
-}
-
-// ---------- Результаты ----------
-
-async function renderResults() {
-  const c = currentComp;
-  const params = new URLSearchParams({
-    sort_by: $("res-sort").value,
-    order: $("res-order").value
-  });
-  if ($("res-category").value) params.set("category", $("res-category").value);
-  const rows = await api("/competitions/" + c.id + "/results?" + params.toString());
-
-  const tbody = $("results-tbody");
-  tbody.innerHTML = "";
-  for (const r of rows) {
-    const p = r.participant;
-    const fio = [p.last_name, p.first_name, p.patronymic].filter(Boolean).join(" ");
-    const tr = document.createElement("tr");
-    let html =
-      "<td><b>" + escapeHtml(fio) + "</b></td>" +
-      "<td>" + escapeHtml(p.category) + "</td>" +
-      "<td>" + fmt(r.artistry_score) + "</td>" +
-      "<td>" + fmt(r.technique_score) + "</td>" +
-      "<td><b>" + fmt(r.competition_score) + "</b></td>";
-    if (r.judges && r.judges.length) {
-      html += "</tr><tr><td colspan='5'><details class='judges'><summary>Оценки судей (видно только администратору)</summary>" +
-        "<table><thead><tr><th>Судья</th><th>Артистизм</th><th>Техника</th><th>Итог</th><th>Комментарий</th></tr></thead><tbody>" +
-        r.judges.map(j =>
-          "<tr><td>" + escapeHtml(j.judge) + "</td><td>" + j.artistry + "</td><td>" + j.technique +
-          "</td><td>" + j.total + "</td><td class='hint'>" + escapeHtml(j.comment) + "</td></tr>"
-        ).join("") +
-        "</tbody></table></details></td>";
-    }
-    tr.innerHTML = html;
-    tbody.appendChild(tr);
-  }
-}
-
-function fmt(v) {
-  return v === null || v === undefined ? "—" : v.toFixed(2);
-}
-
-for (const id of ["res-sort", "res-order", "res-category"]) {
-  $(id).onchange = () => {
-    if (currentComp && currentComp.status === "finished") renderResults();
-  };
-}
-
-// ---------- Статистика по судьям (администратор) ----------
-
-async function renderJudgesStats() {
-  const c = currentComp;
-  const rows = await api("/competitions/" + c.id + "/judges/stats");
-  const tbody = $("judges-stats-tbody");
-  tbody.innerHTML = "";
-  for (const r of rows) {
-    const tr = document.createElement("tr");
-    tr.innerHTML =
-      "<td>" + escapeHtml(r.full_name) + "<br><span class='hint'>" + escapeHtml(r.email) + "</span></td>" +
-      "<td>" + fmt(r.avg_artistry) + "</td>" +
-      "<td>" + fmt(r.avg_technique) + "</td>" +
-      "<td>" + fmt(r.avg_total) + "</td>" +
-      "<td><details class='judges'><summary>Подробно (" + r.entries.length + ")</summary>" +
-      "<table><thead><tr><th>Участник</th><th>Категория</th><th>Арт.</th><th>Итог. арт.</th><th>Тех.</th><th>Итог. тех.</th><th>Итог судьи</th><th>Соревн. балл</th></tr></thead><tbody>" +
-      r.entries.map(e =>
-        "<tr><td>" + escapeHtml(e.participant) + "</td><td>" + escapeHtml(e.category) + "</td><td>" +
-        e.artistry + "</td><td>" + fmt(e.artistry_final) + "</td><td>" + e.technique + "</td><td>" +
-        fmt(e.technique_final) + "</td><td>" + e.total + "</td><td>" + fmt(e.competition_score) + "</td></tr>"
-      ).join("") +
-      "</tbody></table></details></td>";
-    tbody.appendChild(tr);
-  }
-}
-
-// ---------- Выгрузки (CSV / PNG / PDF) ----------
-
-async function downloadReport(path, filename) {
-  try {
-    const resp = await fetch(path, { headers: { "Authorization": "Bearer " + accessToken } });
-    if (!resp.ok) {
-      let msg = "Ошибка " + resp.status;
-      try { msg = (await resp.json()).detail || msg; } catch (e) {}
-      throw new Error(typeof msg === "string" ? msg : msg.message);
-    }
-    const blob = await resp.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  } catch (err) { showError(err.message); }
-}
-
-$("btn-csv").onclick = () => downloadReport(
-  "/competitions/" + currentComp.id + "/reports/chart.csv", "chart_" + currentComp.id + ".csv");
-$("btn-png").onclick = () => downloadReport(
-  "/competitions/" + currentComp.id + "/reports/chart.png", "chart_" + currentComp.id + ".png");
-$("btn-pdf").onclick = () => downloadReport(
-  "/competitions/" + currentComp.id + "/protocol.pdf", "protocol_" + currentComp.id + ".pdf");
-
-// ---------- Уведомления ----------
-
-async function refreshNotificationBadge() {
-  if (!accessToken) return;
-  try {
-    const notes = await api("/notifications?unread_only=true");
-    const badge = $("notif-count");
-    badge.hidden = notes.length === 0;
-    badge.textContent = notes.length;
-  } catch (e) { /* не критично */ }
-}
-
-async function renderNotifications() {
-  previousView = "view-list";
-  show("view-notifications");
-  const notes = await api("/notifications");
-  const tbody = $("notifications-tbody");
-  tbody.innerHTML = "";
-  $("notifications-empty").hidden = notes.length > 0;
-  for (const n of notes) {
-    const tr = document.createElement("tr");
-    tr.innerHTML =
-      "<td>" + (n.read ? "" : "🔵 ") + escapeHtml(n.text) + "</td>" +
-      "<td class='hint'>" + new Date(n.created_at + "Z").toLocaleString("ru-RU") + "</td>";
-    tbody.appendChild(tr);
-  }
-}
-
-$("btn-notifications").onclick = renderNotifications;
-$("btn-notif-back").onclick = () => loadCompetitions();
-$("btn-read-all").onclick = async () => {
-  await api("/notifications/read-all", { method: "POST" });
-  renderNotifications();
-  refreshNotificationBadge();
-};
-
-// ---------- Настройки ----------
-
-async function renderSettings() {
-  previousView = "view-list";
-  show("view-settings");
-  const s = await api("/settings");
-  $("set-notifications").checked = s.notifications_enabled;
-  $("set-email").checked = s.email_notifications_enabled;
-}
-
-$("btn-settings").onclick = renderSettings;
-$("btn-settings-back").onclick = () => loadCompetitions();
-$("btn-save-settings").onclick = async () => {
-  try {
-    await api("/settings", {
-      method: "PATCH",
-      body: {
-        notifications_enabled: $("set-notifications").checked,
-        email_notifications_enabled: $("set-email").checked
-      }
-    });
-    toast("Настройки сохранены");
-    loadCompetitions();
-  } catch (err) { showError(err.message); }
-};
-
-// ---------- Инициализация ----------
-
-if (accessToken && user) {
-  $("btn-logout").hidden = false;
-  $("btn-settings").hidden = false;
-  $("btn-notifications").hidden = false;
-  $("current-user").textContent = user.full_name + " (" + user.email + ")";
-  loadCompetitions().catch(() => logout());
-} else {
-  show("view-auth");
-}
-</script>
+<script src="/app.js" defer></script>
 </body>
 </html>

@@ -73,5 +73,6 @@ STOPSIGNAL SIGTERM
 # Список доверенных прокси берётся из ENV FORWARDED_ALLOW_IPS (см. выше).
 CMD ["uvicorn", "judge_helper.asgi:app", \
      "--host", "0.0.0.0", \
+     "--no-access-log", \
      "--port", "8000", \
      "--proxy-headers"]

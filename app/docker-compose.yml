@@ -21,6 +21,12 @@ services:
       ECHO_EMAIL_TOKENS: ${ECHO_EMAIL_TOKENS:-0}
       RATE_LIMIT_PER_MIN: ${RATE_LIMIT_PER_MIN:-100}
       DATABASE_URL: sqlite:////data/judge_helper.db
+      APP_ENV: ${APP_ENV:-development}
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost:8000}
+      SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
     volumes:
       - judge_data:/data
     restart: unless-stopped

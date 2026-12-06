@@ -15,12 +15,12 @@ def _notifications(client, token):
 
 
 def _outbox(client):
-    """Email-дубликаты уведомлений (письма регистрации не учитываем)."""
+    """Письма о соревнованиях без служебных писем регистрации."""
     db = client.app.state.session_factory()
     rows = [
         r
         for r in db.execute(select(EmailOutbox)).scalars()
-        if r.subject == "Помощник судьи: уведомление"
+        if r.subject in ("Помощник судьи: уведомление", "Приглашение в соревнование")
     ]
     db.close()
     return rows
@@ -110,13 +110,13 @@ class TestNotificationEvents:
 
 
 class TestEmailDuplicates:
-    def test_email_sent_only_when_enabled(self, client, users, competition):
+    def test_optional_copy_sent_only_when_enabled(self, client, users, competition):
         from tests.conftest import add_judge
 
         # По умолчанию email-дубликаты выключены
         add_judge(client, users["admin"]["token"], users["judge"], competition["id"])
         assert _notifications(client, users["judge"]["token"])
-        assert _outbox(client) == []
+        assert [message.subject for message in _outbox(client)] == ["Приглашение в соревнование"]
 
         # Включаем — появляется email-дубликат
         client.patch(
@@ -128,7 +128,12 @@ class TestEmailDuplicates:
         outbox = _outbox(client)
         assert any("удалено" in m.body for m in outbox)
 
-    def test_notifications_disabled_stops_everything(self, client, users, competition):
+    def test_browser_opt_out_preserves_notification_center_and_mandatory_mail(
+        self,
+        client,
+        users,
+        competition,
+    ):
         client.patch(
             "/settings",
             headers=auth(users["judge"]["token"]),
@@ -137,8 +142,8 @@ class TestEmailDuplicates:
         invite_judge(
             client, users["admin"]["token"], users["judge"]["user"]["email"], competition["id"]
         )
-        assert _notifications(client, users["judge"]["token"]) == []
-        assert _outbox(client) == []
+        assert _notifications(client, users["judge"]["token"])[0]["kind"] == "invited"
+        assert [message.subject for message in _outbox(client)] == ["Приглашение в соревнование"]
 
 
 class TestNotificationListing:

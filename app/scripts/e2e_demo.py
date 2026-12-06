@@ -3,7 +3,7 @@
 """Сквозной демо-сценарий «Помощник судьи» (полный цикл по ТЗ).
 
 Выполняет: регистрация двух судей (с подтверждением email), создание
-соревнования, приглашение, участники, старт, оценки (+ офлайн-синхронизация),
+соревнования, приглашение, участники, старт, оценки,
 завершение, результаты, статистика по судьям, выгрузки CSV/PNG/PDF,
 уведомления, настройки, восстановление пароля.
 
@@ -103,11 +103,37 @@ def main() -> None:
         "Создание соревнования",
         client.post(
             "/competitions",
-            json={"name": "Демо-кубок 2026", "place": "Онлайн", "dates": "20.12.2026"},
+            json={
+                "name": "Демо-кубок 2026",
+                "place": "Онлайн",
+                "date_periods": [{"start": "2026-12-20"}],
+            },
             headers=h(admin),
         ),
     )
     cid = comp["id"]
+    criteria = ok(
+        "Настройка критериев",
+        client.put(
+            f"/competitions/{cid}/criteria",
+            json={
+                "criteria": [
+                    {"id": comp["criteria"][0]["id"], "name": "Артистизм"},
+                    {"name": "Техника"},
+                ]
+            },
+            headers=h(admin),
+        ),
+    )
+
+    def grades(first, second, comment=""):
+        return {
+            "values": [
+                {"criterion_id": criterion["id"], "value": point}
+                for criterion, point in zip(criteria, (first, second), strict=True)
+            ],
+            "comment": comment,
+        }
 
     invite = ok(
         "Приглашение судьи №2",
@@ -146,13 +172,13 @@ def main() -> None:
         ),
     )
 
-    # 5. Старт и оценки (обычная + офлайн-синхронизация)
+    # 5. Старт и оценки
     ok("Начало соревнования", client.post(f"/competitions/{cid}/start", headers=h(admin)))
     ok(
         "Оценка админа (участник 1)",
         client.put(
             f"/competitions/{cid}/scores/participants/{p1['id']}",
-            json={"artistry": 8, "technique": 7, "comment": "Отлично"},
+            json=grades(8, 7, "Отлично"),
             headers=h(admin),
         ),
     )
@@ -160,34 +186,19 @@ def main() -> None:
         "Оценка админа (участник 2)",
         client.put(
             f"/competitions/{cid}/scores/participants/{p2['id']}",
-            json={"artistry": 6, "technique": 9},
+            json=grades(6, 9),
             headers=h(admin),
         ),
     )
-    ok(
-        "Оценки судьи №2 (офлайн-синхронизация)",
-        client.post(
-            f"/competitions/{cid}/scores/sync",
-            json={
-                "items": [
-                    {
-                        "participant_id": p1["id"],
-                        "artistry": 7,
-                        "technique": 8,
-                        "comment": "офлайн",
-                        "client_time": "2026-12-20T10:00:00",
-                    },
-                    {
-                        "participant_id": p2["id"],
-                        "artistry": 9,
-                        "technique": 8,
-                        "client_time": "2026-12-20T10:01:00",
-                    },
-                ]
-            },
-            headers=h(judge),
-        ),
-    )
+    for participant, points in [(p1, (7, 8)), (p2, (9, 8))]:
+        ok(
+            "Оценка судьи №2",
+            client.put(
+                f"/competitions/{cid}/scores/participants/{participant['id']}",
+                json=grades(*points),
+                headers=h(judge),
+            ),
+        )
 
     # 6. Завершение и результаты
     ok("Завершение соревнования", client.post(f"/competitions/{cid}/finish", headers=h(admin)))
@@ -195,8 +206,7 @@ def main() -> None:
     for row in results:
         print(
             f"      {row['participant']['last_name']} {row['participant']['first_name']}: "
-            f"балл {row['competition_score']}, арт. {row['artistry_score']}, "
-            f"тех. {row['technique_score']}"
+            f"балл {row['competition_score']}, по критериям {row['criteria_scores']}"
         )
 
     # 7. Отчёты
