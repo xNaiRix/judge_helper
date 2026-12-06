@@ -2,7 +2,7 @@
 # Собирается с встроенным BuildKit (--mount=type=cache поддерживается по умолчанию).
 
 # ---------- Этап 1: сборка виртуального окружения ----------
-FROM python:3.11-slim AS builder
+FROM python:3.15-slim AS builder
 
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_NO_CACHE_DIR=1 \
@@ -22,7 +22,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     && /opt/venv/bin/pip install -r requirements.txt
 
 # ---------- Этап 2: минимальный runtime ----------
-FROM python:3.11-slim AS runtime
+FROM python:3.15-slim AS runtime
 
 # Доверенные прокси: заголовок X-Forwarded-For принимается только от частных
 # сетей (шлюз внутри docker-сети). Значение "*" позволяло подменить IP клиента
