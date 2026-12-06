@@ -80,7 +80,7 @@ jobs:
           --alluredir=allure-results --clean-alluredir
 
       - name: Публикация отчётов (coverage + junit)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always()
         with:
           name: test-reports
@@ -95,7 +95,7 @@ jobs:
 
       - name: Публикация отчёта Allure
         if: ${{ !cancelled() && hashFiles('app/allure-report/index.html') != '' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: allure-report
           path: app/allure-report/index.html
