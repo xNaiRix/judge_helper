@@ -111,7 +111,16 @@ jobs:
           (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
           vars.TMS_URL != '' && vars.TMS_CONFIGURATION_ID != '' }}
     runs-on: ubuntu-latest
+    env:
+      TMS_URL: ${{ vars.TMS_URL }}
+      TMS_PROJECT_ID: 01a19ff8-3279-7e7b-a381-7ffd2f4aac0c
+      TMS_CONFIGURATION_ID: ${{ vars.TMS_CONFIGURATION_ID }}
+      # Автоматический план №763. Test IT CLI принимает внутренний идентификатор.
+      TMS_TEST_PLAN_ID: f8ea0d3f-302b-4bc5-95db-7f5f4f5e441f
     steps:
+      - name: Получение кода
+        uses: actions/checkout@v4
+
       - name: Скачивание отчёта pytest
         uses: actions/download-artifact@v4
         with:
@@ -125,16 +134,14 @@ jobs:
           python-version: "3.11"
 
       - name: Установка программы отправки результатов
+        id: testit-cli
         if: ${{ hashFiles('test-reports/report.xml') != '' }}
         run: pip install testit-cli==2.12.0
 
       - name: Отправка отчёта pytest
         if: ${{ hashFiles('test-reports/report.xml') != '' }}
         env:
-          TMS_URL: ${{ vars.TMS_URL }}
           TMS_TOKEN: ${{ secrets.TMS_TOKEN }}
-          TMS_PROJECT_ID: 01a19ff8-3279-7e7b-a381-7ffd2f4aac0c
-          TMS_CONFIGURATION_ID: ${{ vars.TMS_CONFIGURATION_ID }}
         run: |
           if [ -z "$TMS_TOKEN" ]; then
             echo "::error::Добавьте секрет TMS_TOKEN в настройках GitHub Actions."
@@ -144,6 +151,18 @@ jobs:
             --results test-reports/report.xml \
             --testrun-name "GitHub Actions #${{ github.run_number }} (попытка ${{ github.run_attempt }})" \
             --testrunlinks "[{\"url\":\"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID\",\"title\":\"Запуск GitHub Actions\",\"type\":\"Related\"}]"
+
+      - name: Отправка итогов модулей в план №763
+        if: ${{ !cancelled() && steps.testit-cli.outcome == 'success' && hashFiles('test-reports/report.xml') != '' }}
+        env:
+          TMS_TOKEN: ${{ secrets.TMS_TOKEN }}
+        run: |
+          plan_run_id=$(testit testrun create launch \
+            --test-plan-id "$TMS_TEST_PLAN_ID" \
+            --testrun-name "Модули: GitHub Actions #$GITHUB_RUN_NUMBER (попытка $GITHUB_RUN_ATTEMPT)")
+          python app/scripts/publish_test_it_modules.py test-reports/report.xml "$plan_run_id" \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          testit testrun complete --testrun-id "$plan_run_id"
 
   # ---------------------------------------------------------------------------
   smoke:
